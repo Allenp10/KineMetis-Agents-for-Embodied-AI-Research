@@ -1,5 +1,7 @@
 # KineMetis — Agents for Embodied AI Research
 
+[![License is Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-7454d6.svg)](LICENSE)
+
 KineMetis is a local dashboard for running and reviewing robotics simulations with two AI agents. A **supervisor** plans the work and checks the results. A **worker** writes code, runs tools and reports back. You can inspect each step, approve actions and compare training runs.
 
 **Try it without an API key or robot.** The demo uses scripted agents. Your computer runs the route checks, trains the GridWorld policy and saves the results.
@@ -113,3 +115,11 @@ KineMetis is designed for one trusted local operator. **Custom commands and host
 - [REST and event API](docs/API.md) · [Interactive API reference while running](http://127.0.0.1:8765/docs)
 - [Developer guide](docs/DEVELOPER_GUIDE.md) · [Architecture](ARCHITECTURE.md) · [Implementation plan](IMPLEMENTATION_PLAN.md)
 - [Verification results and known limitations](PROGRESS.md)
+
+## Contributing
+
+Start with the [contributing guide](CONTRIBUTING.md) and [code of conduct](CODE_OF_CONDUCT.md). For security issues, use the [private reporting instructions](SECURITY.md#report-a-security-issue).
+
+## License
+
+KineMetis is available under the [Apache License 2.0](LICENSE). You can use, modify and distribute it, including in commercial products, subject to the license terms. See [NOTICE](NOTICE) for attribution and [third-party notices](THIRD_PARTY_NOTICES.md) for dependencies.

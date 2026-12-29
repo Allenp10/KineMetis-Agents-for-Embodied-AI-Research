@@ -8,6 +8,8 @@
 
 ## Verified locally on Windows
 
+- Apache 2.0 release checks verified the Python wheel's license expression and three notice files. The production dashboard included 80 dependency license entries, the project license and notices, and Swagger UI's separate upstream notices. All seven mock browser tasks passed with this build.
+
 - Python 3.12 environment, locked frontend install, TypeScript and Vite production build. Ruff checks and formatting are clean. 37 pytest cases passed. Starlette reports a TestClient/httpx deprecation warning.
 - Security pass verified authentication and rotation, request origin checks, command restrictions, approval after restart, blocked provider profiles, key destination checks and redaction. The local controller rejected unauthenticated requests and preserved the saved task count after restart. Mock providers remain active and custom commands are disabled.
 - Verified the local Swagger UI and authenticated event stream with the disposable Chrome test. Gitleaks detected a synthetic operator credential, actionlint accepted the CI workflow, pnpm audit found no known advisories and PyPI metadata reported no active advisories for the 41 checked pins. These results are a snapshot.

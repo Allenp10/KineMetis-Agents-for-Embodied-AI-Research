@@ -1,7 +1,13 @@
+[build-system]
+requires=["setuptools>=77.0.3"]
+build-backend="setuptools.build_meta"
+
 [project]
 name="kinemetis"
 description="Agents for embodied AI research"
 version="0.1.0"
+license="Apache-2.0"
+license-files=["LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md"]
 requires-python=">=3.11"
 dependencies=["fastapi>=0.115,<1","uvicorn>=0.34,<1","httpx>=0.28,<1","pydantic>=2.10,<3","psutil>=6","pypdf>=5","python-dotenv>=1"]
 [project.optional-dependencies]

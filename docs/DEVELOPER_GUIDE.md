@@ -19,6 +19,8 @@ The controller requires [operator authentication](../SECURITY.md). The disposabl
 
 Run `gitleaks git --staged --redact .` before committing and `pnpm audit` in the frontend directory when updating dependencies. Local Git hooks are specific to each checkout. The [workflow](../.github/workflows/checks.yml) contains the pinned CI versions.
 
+When shipping the dashboard, keep `frontend/dist` intact. The Vite build emits project notices, a dependency license report and separate Swagger UI notices. Review [third-party notices](../THIRD_PARTY_NOTICES.md) whenever dependencies change. The Python package uses the Apache-2.0 SPDX expression and includes the project license and notices in the wheel.
+
 - backend/main.py owns the loopback API, scheduler lock, lifecycle, SSE and static assets. Start with a fresh data directory when testing migrations.
 - store.py applies numbered SQL in backend/migrations using SQLite user_version and WAL. Append a new numbered migration for schema changes. Journal triggers reject mutation and deletion. Records store mutable checkpoints. The operator can still modify the database offline.
 - engine.py controls individual steps. scheduler.py owns dispatch, lifecycle.py checks operator commands and supervisor decisions, and studies.py manages the standalone simulation queue. Each tick executes one bounded phase. Add tests for STOP states, interrupt handling, priority, charge reservation, permissions and crash recovery before changing dispatch.
