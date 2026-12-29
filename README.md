@@ -1,48 +1,109 @@
 # KineMetis — Agents for Embodied AI Research
 
-KineMetis coordinates a supervisor and a worker to write code, run robot simulations, and review experimental results. The default installation uses two scripted mock agents. Tools, subprocesses, SQLite, navigation checks, Q-learning, metrics and downloads run locally. No model key is needed for the demo.
+KineMetis is a local dashboard for running and reviewing robotics simulations with two AI agents. A **supervisor** plans the work and checks the results. A **worker** writes code, runs tools and reports back. You can inspect each step, approve actions and compare training runs.
 
-## Launch
+**Try it without an API key or robot.** The demo uses scripted agents. Your computer runs the route checks, trains the GridWorld policy and saves the results.
 
-After setup, double-click **Launch KineMetis.cmd** on Windows to open [Mission control](http://127.0.0.1:8765). It starts the controller if needed. For a fresh checkout, run
+[Quick start](#quick-start) · [Dashboard guide](#dashboard-guide) · [First task](#repair-a-grid-route) · [Compare experiments](#compare-training-runs) · [Documentation](#documentation)
+
+![KineMetis Mission control showing the supervisor and worker, a live GridWorld training task, token usage and system resources](docs/images/mission-control.png)
+
+*Mission control in mock mode. The worker is training a GridWorld policy after two navigation tasks. The token counts are simulated and the model cost is zero.*
+
+## Dashboard guide
+
+| What you want to do | Where to go |
+| --- | --- |
+| See who is working | In **Overview**, select the supervisor or worker to see its current task and latest activity. |
+| Find a task that needs you | Open the **Approvals** bell or the **Needs input** column in **Tasks**. Inspect the proposed action before approving it once. |
+| Organize related tasks | Switch between the **Kanban board** and **Task tree**. Set priorities and dependencies when creating a task. |
+| Understand a revision | Read **Conversations** or filter **History** by task and agent. Replay shows recorded events without running tools again. |
+| Inspect the output | Open **Code & artifacts** to review file changes, read the final report or download individual files. |
+| Compare policies | In **Experiments**, overlay reward, loss or evaluation curves and download a checkpoint. |
+| Track spending | Open **Usage & costs** to check the remaining budget and group requests by agent, model or task. |
+
+## Quick start
+
+Install Python 3.11+ (3.12 recommended), Node.js 22.12+ (24 recommended) and either pnpm 11 or npm. The first launch downloads dependencies and builds the dashboard. Subsequent mock runs can work offline.
+
+```sh
+git clone https://github.com/Allenp10/KineMetis-Agents-for-Embodied-AI-Research.git
+cd KineMetis-Agents-for-Embodied-AI-Research
+```
+
+**Windows PowerShell**
 
 ```powershell
 .\scripts\start.ps1
 ```
 
-Open [Mission control](http://127.0.0.1:8765). The same server hosts [API documentation](http://127.0.0.1:8765/docs) and the event stream. Stop with Ctrl+C. Use `-Port 8877` to change the port and `-Rebuild` after dependency or dashboard changes.
+**Linux, macOS or WSL2**
 
-On Linux, macOS or WSL2, run `bash scripts/start.sh`. Use `bash scripts/start.sh --rebuild` after changes. Create a separate checkout and virtual environment inside WSL2. The Windows virtual environment cannot run Linux binaries.
+```sh
+bash scripts/start.sh
+```
 
-The launchers use Python 3.11+ (3.12 recommended), Node 22.12+ (24 recommended) and pnpm 11 or npm. The first build downloads dependencies. With the installed virtual environment, marker and built assets, normal startup works offline. The Windows launcher also detects a bundled Python runtime if the default interpreter is too old.
+Open [Mission control](http://127.0.0.1:8765) and look for **Mock mode** and **Connected**. Keep the terminal open while you work. Press Ctrl+C there to stop the server.
 
-Docker alternative, from a machine with Docker Compose
+<details>
+<summary>Restart, change ports or rebuild</summary>
+
+- **Windows** — After setup, double-click **Launch KineMetis.cmd** to open the dashboard. The PowerShell launcher accepts `-Port 8877` to change ports and `-Rebuild` after dependency or dashboard changes.
+- **Linux and macOS** — Run `PORT=8877 bash scripts/start.sh` to change ports or `bash scripts/start.sh --rebuild` after changes.
+- **WSL2** — Use a separate checkout and virtual environment inside Linux. The Windows virtual environment cannot run Linux binaries.
+
+</details>
+
+<details>
+<summary>Run with Docker Compose instead</summary>
+
+From the repository root, run
 
 ```sh
 docker compose up --build
 ```
 
-Compose binds host loopback, stores the database and workspaces in a named volume and runs as a non-root user. The controller and its approved processes share this container. It does not mount the Docker socket. For per-command containers use a native controller and the runner instructions in [the operator guide](docs/USER_GUIDE.md).
+Open [Mission control](http://127.0.0.1:8765). Compose binds to loopback, stores the database and workspaces in a named volume and runs as a non-root user. The controller and approved processes share the container. Compose does not mount the Docker socket. For per-command containers, use a native controller and see the [operator guide](docs/USER_GUIDE.md#permissions-and-incidents).
 
-## Local models and training
+</details>
 
-- **Settings** detects the local Ollama service. Use **Ollama pair** then **Save configuration** to opt in. The profile prefers the installed Qwen 3.5 4B worker and 9B supervisor and uses concurrency one. Run `.\scripts\start-ollama.ps1` to start the service after a reboot, or use `.\scripts\start.ps1 -WithOllama` to launch both services. The default fixture agents stay active until you save a different profile.
-- **Experiments** offers GridWorld and CartPole-v1 PPO. Enter one training seed or a comma-separated set of up to twelve seeds. Queueing, comparison and checkpoint downloads work without a model. On Windows with Python 3.12 run `.\scripts\setup-rl.ps1` after base installation to provision the optional RL environment.
-- [Training results](docs/CARTPOLE.md) cover the baseline and held-out checkpoint comparison.
+## Repair a grid route
 
-## First run
+Try this first to see how a supervisor catches a mistake and asks the worker to fix it.
 
-1. Choose **New task**, enter “Repair an incomplete grid route”, select **Navigation with a review revision**, and turn on the validator approval checkbox. Leave additional criteria blank.
-2. Choose **Create task**. Inspect the pending action and approve the validator. The first route misses the destination. The supervisor requests a revision. Approve the corrected run. Open **History** or **Conversations** to inspect both outcomes.
-3. Open **Code & artifacts** for the route, diff and Markdown report. Use **Usage & costs** for request-level estimates. Mock usage costs zero.
-4. Start a task with **GridWorld Q-learning** for supervised training, or use **Experiments → Start training** for a standalone run without model calls. Compare seeds and download checkpoint JSON.
+1. Choose **New task**. Enter `Repair an incomplete grid route` under **Objective** and select **Navigation with a review revision** under **Offline scenario**.
+2. Check **Require approval for the offline route validator**. Leave the other defaults in place and choose **Create task**.
+3. Review the `validate` action and select **Approve once**. The worker's first route, `RRRDD`, stops one square short. The supervisor requests a correction.
+4. Review the second validator request and select **Approve once** again. When the task finishes, choose **Files** and open `route.txt`. You should see `RRRDDD` — three moves right and three down to reach the goal.
+5. Select **Report & changes** to inspect the edit, or open **History** to replay the two attempts.
 
-Only the selected fixture executes in mock mode. Arbitrary engineering objectives require configured live or local models. [Provider setup](docs/PROVIDERS.md) covers Astra, DeepSeek, Ollama and compatible endpoints. Check credentials, pricing, workspace contents and execution permissions first.
+In mock mode, **Offline scenario** determines what runs. The objective is a label for your task. To give the agents an open-ended coding task, [configure models](#optional-models-and-training) first.
 
-## Operating boundary
+## Compare training runs
 
-For one trusted local operator. Keep this service on loopback. The host command runner has the user's OS privileges. Arbitrary commands need explicit approval and can access files, network and devices. Use a dedicated environment with no hardware access or sensitive data for untrusted code. No physical robot driver is enabled.
+Open **Experiments**, choose **GridWorld · Q-learning** and enter `11, 22, 33` under **Training seeds**. Select **Start study** to train three policies locally without model calls. You can compare up to 12 distinct seeds. With a single seed, the button reads **Start training**.
 
-- [Architecture](ARCHITECTURE.md) and [implementation plan](IMPLEMENTATION_PLAN.md)
-- [Operator guide](docs/USER_GUIDE.md) and [REST and event API](docs/API.md)
-- [Developer guide](docs/DEVELOPER_GUIDE.md) and [status, verification and limitations](PROGRESS.md)
+![GridWorld study with three completed seeds and overlaid reward curves for seeds 11 and 22](docs/images/gridworld.png)
+
+*All three policies reached the goal in this example. The reward curves for seeds 11 and 22 differ early in training, yet both policies earned a final evaluation score of 11.*
+
+Select a seed to inspect its run. Change the comparison run and metric to explore how training differed. Choose **Best checkpoint** to download the policy or **Reproduce** to start another run with the same settings and the currently installed code.
+
+To watch the agents train and review a policy together, choose **New task** and select **GridWorld Q-learning** under **Offline scenario**.
+
+## Optional models and training
+
+- **Local models** — Start Ollama with `.\scripts\start-ollama.ps1` on Windows, or use `.\scripts\start.ps1 -WithOllama` to launch both services. In **Settings**, select **Ollama pair**, check the installed models and choose **Save configuration**. The preset prefers Qwen 3.5 4B for the worker and 9B for the supervisor.
+- **Hosted models** — The [provider guide](docs/PROVIDERS.md) covers OpenAI, DeepSeek and compatible endpoints. Review credentials, pricing, workspace contents and execution permissions before enabling live calls. Providers may receive task data and charge for requests.
+- **CartPole** — On Windows with Python 3.12, run `.\scripts\setup-rl.ps1` after base installation. In **Experiments**, select **CartPole-v1 · PPO**. See the [baseline and checkpoint comparison](docs/CARTPOLE.md).
+
+## Running safely
+
+KineMetis is designed for one trusted local operator. Keep the server on loopback. Approved host commands run with your OS privileges and can access files, networks and devices. Review commands and inputs before approval. Use a dedicated environment without sensitive data or hardware access for untrusted code. No physical robot driver is enabled.
+
+## Documentation
+
+- [Operator guide](docs/USER_GUIDE.md) · [Provider setup](docs/PROVIDERS.md)
+- [REST and event API](docs/API.md) · [Interactive API reference while running](http://127.0.0.1:8765/docs)
+- [Developer guide](docs/DEVELOPER_GUIDE.md) · [Architecture](ARCHITECTURE.md) · [Implementation plan](IMPLEMENTATION_PLAN.md)
+- [Verification results and known limitations](PROGRESS.md)

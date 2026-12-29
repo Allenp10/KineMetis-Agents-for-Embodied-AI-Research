@@ -10,6 +10,7 @@
 
 - Python 3.12 environment, locked frontend install, TypeScript and Vite production build. Ruff checks and formatting are clean. 26 pytest cases passed. Starlette reports a TestClient/httpx deprecation warning.
 - Disposable Chrome end-to-end run completed seven tasks, including human approval, revision, training, a queued three-seed study, history replay and file inspection. Inspected desktop, mobile and study renderings.
+- Verified the README examples in a separate mock workspace. The two validator approvals covered `RRRDD` and its correction to `RRRDDD`. GridWorld seeds 11, 22 and 33 each reached the goal with a final evaluation of 11. Inspected both README screenshots and checked the local links.
 - Local FastAPI dashboard and API served on 127.0.0.1:8765. SQLite history survived restarts. The .env file is ignored and the active pair remains mock.
 - The Ollama service on 127.0.0.1:11434 listed qwen3.5:4b and qwen3.5:9b through both inventory endpoints. Dashboard preset selection verified without a generation request.
 - PyTorch 2.16.0 CPU, Gymnasium 1.4.0 and Stable-Baselines3 2.9.2 installed in .venv-rl. A six-round PPO baseline completed. Its validation winner scored 494.52 on fresh seeds. See docs/CARTPOLE.md.
