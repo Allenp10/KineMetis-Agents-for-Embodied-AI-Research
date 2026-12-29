@@ -1,6 +1,7 @@
 import asyncio
 import json
 import os
+import re
 import sqlite3
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -16,7 +17,7 @@ from fastapi.responses import (
 )
 from fastapi.staticfiles import StaticFiles
 
-from . import experiments, memory, projects, runtime, studies, tools
+from . import experiments, memory, projects, runtime, security, studies, tools
 from .engine import Engine
 from .lifecycle import STOP
 from .messages import Objective
@@ -30,9 +31,10 @@ load_dotenv(ROOT / ".env")
 def create_app(root=None, delay=0.35):
     @asynccontextmanager
     async def lifespan(app):
-        nonlocal s, e
+        nonlocal s, e, token
         directory = Path(root or os.getenv("DATA_DIR", ROOT / ".data"))
-        directory.mkdir(parents=True, exist_ok=True)
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        token = security.operator_token(directory)
         lock = sqlite3.connect(directory / "scheduler.lock", timeout=0)
         lock.execute("begin exclusive")
         s = Store(directory)
@@ -50,8 +52,11 @@ def create_app(root=None, delay=0.35):
             lock.close()
 
     s = e = None
+    token = ""
     app = FastAPI(
         title="KineMetis",
+        docs_url=None,
+        redoc_url=None,
         description="Agents for embodied AI research",
         lifespan=lifespan,
     )
@@ -60,20 +65,43 @@ def create_app(root=None, delay=0.35):
     async def guard(request: Request, call_next):
         h = request.headers
         if (
-            h.get("host", "").split(":")[0]
-            not in ("localhost", "127.0.0.1", "testserver")
+            not re.fullmatch(
+                r"(?:localhost|127\.0\.0\.1)(?::[0-9]{1,5})?", h.get("host", "")
+            )
+            or len(h.getlist("host")) != 1
+            or len(h.getlist("origin")) > 1
+            or (
+                h.get("sec-fetch-site") in ("cross-site", "same-site")
+                and not (
+                    request.method == "GET"
+                    and request.url.path in ("/", "/docs")
+                    and h.get("sec-fetch-mode") == "navigate"
+                )
+            )
             or (h.get("origin") and h["origin"] != "http://" + h["host"])
             or (request.method != "GET" and h.get("x-control") != "1")
         ):
             return JSONResponse({"detail": "Local requests only"}, 403)
+        if len(h.getlist("authorization")) != 1 or not security.authorized(
+            h.get("authorization", ""), token
+        ):
+            return JSONResponse(
+                {"detail": "Operator sign-in required"},
+                401,
+                headers={
+                    "WWW-Authenticate": 'Basic realm="KineMetis"',
+                    "Cache-Control": "no-store",
+                },
+            )
         response = await call_next(request)
+        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["Cross-Origin-Resource-Policy"] = "same-origin"
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["X-Content-Type-Options"] = "nosniff"
-        if request.url.path.startswith("/api/"):
-            response.headers["Cache-Control"] = "no-store"
-        if request.url.path == "/":
+        response.headers["Cache-Control"] = "no-store"
+        if response.headers.get("content-type", "").startswith("text/html"):
             response.headers["Content-Security-Policy"] = (
-                "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; object-src 'none'"
+                "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'"
             )
         return response
 
@@ -89,6 +117,19 @@ def create_app(root=None, delay=0.35):
 
     @app.put("/api/settings")
     async def settings(cfg: Settings):
+        if cfg.execution == "host" and not security.host_enabled():
+            raise HTTPException(403, "Host commands are disabled on this server")
+        if any(
+            not security.provider_allowed(a.provider, a.url)
+            for a in (cfg.worker, cfg.supervisor)
+        ):
+            raise HTTPException(
+                403,
+                "Provider blocked by server policy. Check hosted access or the trusted compatible endpoint.",
+            )
+        raw = cfg.model_dump(mode="json")
+        if clean(raw) != raw:
+            raise HTTPException(400, "Remove credentials from settings")
         if (
             e.jobs
             or e.experiments.jobs
@@ -98,7 +139,7 @@ def create_app(root=None, delay=0.35):
         for t in s.tasks.values():
             if t.pop("grant", None):
                 s.put("task", t)
-        e.config = clean(cfg.model_dump(mode="json"))
+        e.config = raw
         s.level = e.config["logging"]
         s.put("settings", {"id": "main", "value": e.config})
         s.log(None, "human", "settings", "Configuration saved")
@@ -267,6 +308,15 @@ def create_app(root=None, delay=0.35):
 
     dist = ROOT / "frontend/dist"
     if dist.exists():
+
+        @app.get("/docs", include_in_schema=False)
+        async def api_reference():
+            if not (dist / "reference.html").is_file():
+                raise HTTPException(
+                    503, "Rebuild the dashboard to install the local API reference."
+                )
+            return FileResponse(dist / "reference.html")
+
         app.mount("/", StaticFiles(directory=dist, html=True))
     return app
 

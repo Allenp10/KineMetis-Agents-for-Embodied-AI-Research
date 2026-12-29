@@ -10,9 +10,12 @@ from backend.store import Store
 
 def test_live_protocol_team_offline(tmp_path, monkeypatch):
     """Run the complete non-mock code path against synthetic HTTP event streams."""
+    monkeypatch.setenv("KINEMETIS_ALLOW_HOSTED", "1")
+    monkeypatch.setenv("KINEMETIS_ALLOW_HOST", "1")
     monkeypatch.setenv("OPENAI_API_KEY", "testing-only-a")
     monkeypatch.setenv("DEEPSEEK_API_KEY", "testing-only-b")
     e = Engine(Store(tmp_path), 0.005)
+    e.config["execution"] = "host"
     e.config["worker"].update(provider="openai", model="gpt-6.3-astra", rpm=1000)
     e.config["supervisor"].update(
         provider="deepseek", model="deepseek-v4-pro", rpm=1000

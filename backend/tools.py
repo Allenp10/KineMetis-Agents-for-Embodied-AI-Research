@@ -8,9 +8,23 @@ import httpx
 
 from . import memory
 from .process import run
+from .security import host_enabled
 from .store import clean
 
 registry = {}
+COMMANDS = frozenset(
+    {
+        "command",
+        "python",
+        "pytest",
+        "lint",
+        "format",
+        "venv",
+        "packages",
+        "git",
+        "experiment",
+    }
+)
 
 
 def plugin(name, signature, approval=False):
@@ -21,15 +35,24 @@ def plugin(name, signature, approval=False):
     return register
 
 
+def enabled(e, name):
+    if name in e.config["disabled"]:
+        return False
+    mode = e.config["execution"]
+    return (
+        name not in COMMANDS or mode == "docker" or (mode == "host" and host_enabled())
+    )
+
+
 def catalog(e):
     return {
-        **{k: v[0] for k, v in registry.items() if k not in e.config["disabled"]},
+        **{k: v[0] for k, v in registry.items() if enabled(e, k)},
         "submit": "{}",
     }
 
 
 def gate(e, t, a):
-    if a.tool not in registry or a.tool in e.config["disabled"]:
+    if a.tool not in registry or not enabled(e, a.tool):
         raise PermissionError
     return (
         registry[a.tool][1]
@@ -48,7 +71,7 @@ def gate(e, t, a):
 
 
 async def execute(e, t, a):
-    if gate(e, t, a) and t.get("grant") != t["call"]:
+    if gate(e, t, a) and (not t.get("call") or t.get("grant") != t["call"]):
         raise PermissionError
     return await registry[a.tool][2](e, t, e.s.folder(t), a.tool, **a.args)
 

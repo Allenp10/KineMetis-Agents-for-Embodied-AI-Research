@@ -1,17 +1,16 @@
 import asyncio
 
-from fastapi.testclient import TestClient
+from conftest import local_client
 from test_flow import H
 
 from backend import studies
 from backend.engine import Engine
 from backend.experiments import Spec
-from backend.main import create_app
 from backend.store import Store
 
 
 def test_study_validation(tmp_path):
-    with TestClient(create_app(tmp_path), headers=H) as c:
+    with local_client(tmp_path, headers=H) as c:
         assert (
             c.post("/api/studies", json={"seeds": [1, 1], "config": {}}).status_code
             == 422

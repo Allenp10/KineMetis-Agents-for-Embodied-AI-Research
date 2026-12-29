@@ -16,9 +16,11 @@ URL = "http://127.0.0.1:8765"
 def ready():
     try:
         with httpx.Client(trust_env=False, timeout=1) as client:
+            response = client.get(URL + "/openapi.json")
             return (
-                client.get(URL + "/openapi.json").json()["paths"].get("/api/tasks")
-                is not None
+                response.status_code == 401
+                and response.headers.get("www-authenticate")
+                == 'Basic realm="KineMetis"'
             )
     except (httpx.HTTPError, KeyError, ValueError, AttributeError):
         return False
@@ -34,6 +36,9 @@ def show():
 
 if __name__ == "__main__":
     os.chdir(ROOT)
+    print(
+        "Sign in as operator with the password from DATA_DIR/.operator-token (default .data)."
+    )
     if ready():
         webbrowser.open(URL)
     else:

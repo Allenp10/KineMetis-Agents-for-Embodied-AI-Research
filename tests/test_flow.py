@@ -1,8 +1,6 @@
 import time
 
-from fastapi.testclient import TestClient
-
-from backend.main import create_app
+from conftest import local_client
 
 H = {"X-Control": "1"}
 
@@ -17,7 +15,7 @@ def wait(c, state):
 
 
 def test_revision(tmp_path):
-    with TestClient(create_app(tmp_path, 0.005), headers=H) as c:
+    with local_client(tmp_path, 0.005, headers=H) as c:
         c.post(
             "/api/tasks",
             json={"objective": "Grid navigation", "demo": "revision", "approval": True},
@@ -33,5 +31,5 @@ def test_revision(tmp_path):
         assert any(
             e["message"] == "REVISION_REQUESTED" for e in c.get("/api/events").json()
         )
-    with TestClient(create_app(tmp_path, 0.005)) as c:
+    with local_client(tmp_path, 0.005) as c:
         assert wait(c, "COMPLETED")["id"] == t["id"]

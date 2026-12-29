@@ -8,7 +8,9 @@
 
 ## Verified locally on Windows
 
-- Python 3.12 environment, locked frontend install, TypeScript and Vite production build. Ruff checks and formatting are clean. 26 pytest cases passed. Starlette reports a TestClient/httpx deprecation warning.
+- Python 3.12 environment, locked frontend install, TypeScript and Vite production build. Ruff checks and formatting are clean. 37 pytest cases passed. Starlette reports a TestClient/httpx deprecation warning.
+- Security pass verified authentication and rotation, request origin checks, command restrictions, approval after restart, blocked provider profiles, key destination checks and redaction. The local controller rejected unauthenticated requests and preserved the saved task count after restart. Mock providers remain active and custom commands are disabled.
+- Verified the local Swagger UI and authenticated event stream with the disposable Chrome test. Gitleaks detected a synthetic operator credential, actionlint accepted the CI workflow, pnpm audit found no known advisories and PyPI metadata reported no active advisories for the 41 checked pins. These results are a snapshot.
 - Disposable Chrome end-to-end run completed seven tasks, including human approval, revision, training, a queued three-seed study, history replay and file inspection. Inspected desktop, mobile and study renderings.
 - Verified the README examples in a separate mock workspace. The two validator approvals covered `RRRDD` and its correction to `RRRDDD`. GridWorld seeds 11, 22 and 33 each reached the goal with a final evaluation of 11. Inspected both README screenshots and checked the local links.
 - Local FastAPI dashboard and API served on 127.0.0.1:8765. SQLite history survived restarts. The .env file is ignored and the active pair remains mock.
@@ -16,6 +18,8 @@
 - PyTorch 2.16.0 CPU, Gymnasium 1.4.0 and Stable-Baselines3 2.9.2 installed in .venv-rl. A six-round PPO baseline completed. Its validation winner scored 494.52 on fresh seeds. See docs/CARTPOLE.md.
 
 ## Scope and future work
+
+- Docker runner arguments and failure handling were tested with a simulated launch. Live container isolation and the hosted GitHub Actions and CodeQL jobs remain unverified. Dependabot alerts are enabled. Verify GitHub secret scanning, push protection and private reporting at publication. The [security policy](SECURITY.md) explains the local operator boundary.
 
 - OpenAI, DeepSeek, compatible chat, Ollama and vLLM transport code has synthetic HTTP coverage only. No paid API calls, real LLM generation, hardware commands, external research calls or system installs were performed. Provider access and live output quality remain unverified.
 - The service is designed for a trusted single operator. Host commands require careful review. Docker and Compose are supplied but could not be run here because the Docker CLI is absent on Windows and in Ubuntu. Linux and macOS launchers remain unverified.

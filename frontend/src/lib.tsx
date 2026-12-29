@@ -67,6 +67,14 @@ export function MD({ text }: { text: string }) {
     <Markdown
       components={{
         img: () => null,
+        a: ({ children, href }) =>
+          href?.startsWith("https://") ? (
+            <a href={href} target="_blank" rel="noopener noreferrer">
+              {children}
+            </a>
+          ) : (
+            <span>{children}</span>
+          ),
         code: ({ children, className }) =>
           className ? (
             <Code text={String(children)} lang={className.slice(9)} />

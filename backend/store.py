@@ -14,6 +14,16 @@ def uid():
 
 log = logging.getLogger("uvicorn.error")
 
+SENSITIVE = re.compile(
+    r"(?i)(?:km_[\w-]{43}|sk-[\w-]{8,}|gh[pousr]_[\w]{20,}|github_pat_[\w]{20,}"
+    r"|(?:AKIA|ASIA)[A-Z0-9]{16}|AIza[\w-]{32,}|xox[baprs]-[\w-]{10,}"
+    r"|(?:bearer|basic)\s+[a-z0-9_+./=-]{8,}"
+    r"|(?:api[_-]?key|password|secret|access_token|refresh_token|client_secret)"
+    r"""['"]?\s*[:=]\s*['"]?[^'"\s,;]+"""
+    r"|[a-z][a-z0-9+.-]{0,20}://[^/\s:@]+:[^/\s@]+@"
+    r"|-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z))"
+)
+
 
 def clean(x, secrets=None):
     if secrets is None:
@@ -31,6 +41,13 @@ def clean(x, secrets=None):
                 "authorization",
                 "password",
                 "api_key",
+                "apikey",
+                "access_token",
+                "refresh_token",
+                "private_key",
+                "client_secret",
+                "cookie",
+                "set-cookie",
                 "reasoning_content",
                 "chain_of_thought",
             )
@@ -41,11 +58,7 @@ def clean(x, secrets=None):
         return x
     for v in secrets:
         x = x.replace(v, "[redacted]")
-    return re.sub(
-        r"(?i)(?:sk-[\w-]{8,}|bearer\s+\S+|(?:api[_-]?key|password|secret|access_token)\s*[:=]\s*\S+)",
-        "[redacted]",
-        x,
-    )
+    return SENSITIVE.sub("[redacted]", x)
 
 
 class Store:

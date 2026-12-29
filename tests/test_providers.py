@@ -27,6 +27,7 @@ def test_totals():
 
 @pytest.mark.parametrize("mode", ["invalid", "timeout", "429", "budget"])
 def test_request(tmp_path, monkeypatch, mode):
+    monkeypatch.setenv("KINEMETIS_ALLOW_HOSTED", "1")
     monkeypatch.setenv("OPENAI_API_KEY", "test-placeholder")
     e = Engine(Store(tmp_path))
     t = e.create(Objective(objective="test", budget=1 if mode == "budget" else 100000))

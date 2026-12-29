@@ -43,7 +43,13 @@ cd KineMetis-Agents-for-Embodied-AI-Research
 bash scripts/start.sh
 ```
 
-Open [Mission control](http://127.0.0.1:8765) and look for **Mock mode** and **Connected**. Keep the terminal open while you work. Press Ctrl+C there to stop the server.
+### Sign in locally
+
+1. Keep the terminal open. On first startup the controller creates a random password in `.data/.operator-token` inside this checkout. If you set `DATA_DIR`, look there instead.
+2. Open [Mission control](http://127.0.0.1:8765). In the browser prompt enter **operator** as the username and paste the contents of that file as the password. On Windows you can open the file with `notepad .data\.operator-token`. Keep it private.
+3. Look for **Mock mode** and **Connected**. Press Ctrl+C in the server terminal to stop the app.
+
+The password protects the dashboard, API, event stream, downloads and docs. Keep the server on loopback. See [Security](SECURITY.md) for rotation, upgrade notes and reporting.
 
 <details>
 <summary>Restart, change ports or rebuild</summary>
@@ -63,7 +69,7 @@ From the repository root, run
 docker compose up --build
 ```
 
-Open [Mission control](http://127.0.0.1:8765). Compose binds to loopback, stores the database and workspaces in a named volume and runs as a non-root user. The controller and approved processes share the container. Compose does not mount the Docker socket. For per-command containers, use a native controller and see the [operator guide](docs/USER_GUIDE.md#permissions-and-incidents).
+The generated password lives inside the named volume. In a private terminal, run `docker compose exec control cat /data/.operator-token` and sign into [Mission control](http://127.0.0.1:8765) as **operator**. Compose binds to loopback and runs as a non-root user. The controller and approved processes share the container. Compose does not mount the Docker socket. For per-command containers, use a native controller and see the [operator guide](docs/USER_GUIDE.md#permissions-and-incidents).
 
 </details>
 
@@ -99,7 +105,7 @@ To watch the agents train and review a policy together, choose **New task** and 
 
 ## Running safely
 
-KineMetis is designed for one trusted local operator. Keep the server on loopback. Approved host commands run with your OS privileges and can access files, networks and devices. Review commands and inputs before approval. Use a dedicated environment without sensitive data or hardware access for untrusted code. No physical robot driver is enabled.
+KineMetis is designed for one trusted local operator. **Custom commands and hosted model requests are off by default.** The built-in simulations work without either permission. To run custom code, see the [Docker runner and execution controls](docs/USER_GUIDE.md#permissions-and-incidents). For hosted requests, review the [data-sharing settings](docs/PROVIDERS.md). No physical robot driver is enabled.
 
 ## Documentation
 

@@ -1,0 +1,10 @@
+title = "KineMetis secret scanning"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "kinemetis-operator"
+description = "KineMetis operator credential"
+regex = '''km_[A-Za-z0-9_-]{43}'''
+keywords = ["km_"]

@@ -27,7 +27,7 @@ if ($Rebuild -or -not (Test-Path '.venv\.installed')) {
     Confirm-CommandExit
     Set-Content .venv\.installed 'ready'
 }
-if ($Rebuild -or -not (Test-Path 'frontend\dist\index.html')) {
+if ($Rebuild -or -not (Test-Path 'frontend\dist\index.html') -or -not (Test-Path 'frontend\dist\reference.html')) {
     Push-Location frontend
     try {
         if (Get-Command pnpm.cmd -ErrorAction SilentlyContinue) {
@@ -44,5 +44,6 @@ if ($Rebuild -or -not (Test-Path 'frontend\dist\index.html')) {
 }
 if ($WithOllama) { & .\scripts\start-ollama.ps1 }
 Write-Host "Open http://127.0.0.1:$Port"
+Write-Host "Sign in as operator with the password from DATA_DIR/.operator-token (default .data)."
 & $python -m uvicorn backend.main:app --host 127.0.0.1 --port $Port --no-access-log
 Confirm-CommandExit

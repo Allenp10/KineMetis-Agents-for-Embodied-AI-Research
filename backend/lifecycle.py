@@ -22,6 +22,8 @@ def control(engine, t, cmd, msg=""):
             t.update(resume=st, pause=False)
             engine.move(t, "PAUSED", "human")
     elif cmd == "resume" and st in ("PAUSED", "BUDGET_EXCEEDED"):
+        if t["resume"] in ("PLANNING", "RUNNING", "WAITING_FOR_REVIEW"):
+            t["gate"] = ""
         engine.move(t, t["resume"], "human")
     elif cmd == "approve" and st == "WAITING_FOR_HUMAN" and t["gate"] == "tool":
         t.update(grant=t["call"], gate="")

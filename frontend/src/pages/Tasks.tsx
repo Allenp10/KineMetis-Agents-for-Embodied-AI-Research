@@ -147,7 +147,7 @@ export function TaskForm({ editing }: { editing: boolean }) {
   );
 }
 export function Details() {
-  const { task: t, act, show, go, tasks } = useApp();
+  const { task: t, act, show, go, tasks, config } = useApp();
   const run = (k: string) =>
     act("tasks/" + t.id + "/" + k, k === "approve" ? { call: t.call } : {});
   const wait = t.state === "WAITING_FOR_HUMAN",
@@ -166,13 +166,16 @@ export function Details() {
         </p>
       ))}
       {t.error && <p>Last error · {t.error}</p>}
+      {t.state === "PAUSED" && t.gate && <p>{t.gate}</p>}
       {wait &&
         (t.gate === "tool" ? (
           <>
             <h3>Review operation · {t.call}</h3>
             <p>
-              Host commands can access local files, devices and the network.
-              Approve only verified inputs.
+              Custom commands · {config.execution}. Review the exact tool and
+              inputs.
+              {config.execution === "host" &&
+                " Host commands can access local files, devices and the network."}
             </p>
             <Code text={json(t.pending)} />
             <button className="primary" onClick={() => run("approve")}>

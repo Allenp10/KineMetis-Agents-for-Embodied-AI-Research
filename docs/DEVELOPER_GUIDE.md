@@ -15,6 +15,10 @@ On POSIX use .venv/bin/python and .venv/bin/ruff. For a disposable test run from
 
 ## Modules and extensions
 
+The controller requires [operator authentication](../SECURITY.md). The disposable browser test reads a fresh token in its temporary directory. For a direct frontend test against a custom data directory, set `CHECK_DIR` to its absolute path. In Vite development, open `http://127.0.0.1:5173/api/state` first to authenticate the proxy origin. The production build packages Swagger UI locally and disables the external schema validator.
+
+Run `gitleaks git --staged --redact .` before committing and `pnpm audit` in the frontend directory when updating dependencies. Local Git hooks are specific to each checkout. The [workflow](../.github/workflows/checks.yml) contains the pinned CI versions.
+
 - backend/main.py owns the loopback API, scheduler lock, lifecycle, SSE and static assets. Start with a fresh data directory when testing migrations.
 - store.py applies numbered SQL in backend/migrations using SQLite user_version and WAL. Append a new numbered migration for schema changes. Journal triggers reject mutation and deletion. Records store mutable checkpoints. The operator can still modify the database offline.
 - engine.py controls individual steps. scheduler.py owns dispatch, lifecycle.py checks operator commands and supervisor decisions, and studies.py manages the standalone simulation queue. Each tick executes one bounded phase. Add tests for STOP states, interrupt handling, priority, charge reservation, permissions and crash recovery before changing dispatch.

@@ -7,6 +7,7 @@ from urllib.parse import urlsplit
 from pydantic import Field, model_validator
 
 from .messages import Strict
+from .security import host_enabled
 from .store import clean
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -41,7 +42,8 @@ class Agent(Strict):
         if self.url:
             u = urlsplit(self.url)
             if (
-                u.scheme not in ("http", "https")
+                any(ord(c) <= 32 or c == "\\" for c in self.url)
+                or u.scheme not in ("http", "https")
                 or not u.hostname
                 or u.username
                 or u.password
@@ -82,7 +84,7 @@ class Settings(Strict):
     }
     disabled: list[str] = []
     require_approval: list[str] = []
-    execution: Literal["host", "docker"] = "host"
+    execution: Literal["disabled", "host", "docker"] = "disabled"
     timeout: int = Field(120, ge=2, le=86400)
     memory_mb: int = Field(1024, ge=64, le=65536)
     notifications: bool = True
@@ -103,7 +105,10 @@ class Settings(Strict):
 def settings(s):
     existing = s.all("settings")
     if existing:
-        return Settings.model_validate(existing[0]["value"]).model_dump(mode="json")
+        cfg = Settings.model_validate(existing[0]["value"]).model_dump(mode="json")
+        if cfg["execution"] == "host" and not host_enabled():
+            cfg["execution"] = "disabled"
+        return cfg
     data = json.loads((ROOT / "configs/default.json").read_text())
     for role in ("worker", "supervisor"):
         data[role]["prompt"] = (ROOT / "prompts" / f"{role}.txt").read_text(

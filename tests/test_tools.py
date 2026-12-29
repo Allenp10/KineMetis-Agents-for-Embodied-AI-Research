@@ -8,8 +8,10 @@ from backend.messages import Action, Objective
 from backend.store import Store, uid
 
 
-def test_files(tmp_path):
+def test_files(tmp_path, monkeypatch):
+    monkeypatch.setenv("KINEMETIS_ALLOW_HOST", "1")
     e = Engine(Store(tmp_path))
+    e.config["execution"] = "host"
     t = e.create(Objective(objective="hello"))
 
     def call(tool, **args):
@@ -28,6 +30,7 @@ def test_files(tmp_path):
     call("rollback", path="a/main.py")
     assert "42" in call("read", path="a/main.py")["text"]
     with pytest.raises(PermissionError):
+        t["call"] = uid()
         asyncio.run(
             tools.execute(
                 e,

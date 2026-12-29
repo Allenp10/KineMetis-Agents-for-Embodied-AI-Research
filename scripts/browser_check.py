@@ -21,7 +21,11 @@ async def check(directory):
         os.environ[role + "_MODEL"] = "offline"
         os.environ.pop(role + "_URL", None)
     for key in list(os.environ):
-        if key.endswith("_API_KEY") or key == "PROJECTS_DIR":
+        if (
+            key.endswith("_API_KEY")
+            or key.startswith("KINEMETIS_")
+            or key in ("PROJECTS_DIR", "RESEARCH_HOSTS")
+        ):
             os.environ.pop(key, None)
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
@@ -43,7 +47,11 @@ async def check(directory):
                 "--demo",
                 "--exercise",
                 cwd=ROOT,
-                env={**os.environ, "CHECK_PORT": str(port)},
+                env={
+                    **os.environ,
+                    "CHECK_PORT": str(port),
+                    "CHECK_DIR": str(directory),
+                },
             )
             return await proc.wait()
         finally:

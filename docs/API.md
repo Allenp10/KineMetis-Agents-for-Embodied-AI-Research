@@ -1,6 +1,8 @@
 # Local API
 
-The default origin is http://127.0.0.1:8765. See [/openapi.json](http://127.0.0.1:8765/openapi.json) for schema definitions. The API expects a matching loopback Host, matching Origin when present and `X-Control: 1` for every mutation. Send JSON, including an empty object for commands with no arguments. These checks mitigate browser cross-origin writes. Any local process can call the API.
+The default origin is http://127.0.0.1:8765. See [/openapi.json](http://127.0.0.1:8765/openapi.json) for schema definitions. Authenticate every request using HTTP Basic with username `operator` and the local operator password, or use `Authorization: Bearer <operator password>`. Never place this value in URLs, logs or task inputs. The browser sends Basic credentials to the local event stream and downloads.
+
+The API expects a loopback Host, matching Origin when present and `X-Control: 1` for every mutation. Send JSON, including an empty object for commands with no arguments. A 401 indicates missing or invalid credentials. A 403 can indicate an origin, control header or server policy restriction.
 
 | Method and path | Result |
 | --- | --- |
@@ -23,7 +25,8 @@ PowerShell example for a mock-configured server
 
 ```powershell
 $base = 'http://127.0.0.1:8765/api'
-$headers = @{'X-Control'='1'}
+$dataDir = if ($env:DATA_DIR) { $env:DATA_DIR } else { '.data' }
+$headers = @{'X-Control'='1'; 'Authorization'='Bearer ' + (Get-Content -Raw -LiteralPath (Join-Path $dataDir '.operator-token')).Trim()}
 $state = Invoke-RestMethod "$base/state"
 if ($state.config.worker.provider -ne 'mock' -or $state.config.supervisor.provider -ne 'mock') { throw 'Expected mock agents' }
 $t = Invoke-RestMethod "$base/tasks" -Method Post -Headers $headers -ContentType application/json -Body '{"objective":"Validate the route","demo":"revision"}'

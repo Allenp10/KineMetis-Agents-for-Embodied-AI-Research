@@ -16,6 +16,8 @@ from backend.store import Store, uid
     "provider", ["openai", "deepseek", "ollama", "vllm", "compatible"]
 )
 def test_stream(provider, monkeypatch):
+    monkeypatch.setenv("KINEMETIS_ALLOW_HOSTED", "1")
+    monkeypatch.setenv("KINEMETIS_COMPATIBLE_URL", "http://localhost:8000/v1")
     monkeypatch.setenv(provider.upper() + "_API_KEY", "fixture-value")
     a = Agent(
         provider=provider,
@@ -62,8 +64,10 @@ def test_stream(provider, monkeypatch):
     assert acc["text"] == "{}" and acc["usage"]["total_tokens"] == 41
 
 
-def test_subprocess_timeout(tmp_path):
+def test_subprocess_timeout(tmp_path, monkeypatch):
+    monkeypatch.setenv("KINEMETIS_ALLOW_HOST", "1")
     e = Engine(Store(tmp_path))
+    e.config["execution"] = "host"
     t = e.create(Objective(objective="Timeout"))
     t["call"] = uid()
     with pytest.raises(TimeoutError):

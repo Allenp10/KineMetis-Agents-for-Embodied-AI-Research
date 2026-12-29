@@ -5,6 +5,7 @@ from pathlib import Path
 
 import httpx
 
+from .security import host_enabled
 from .settings import ROOT
 from .store import clean
 
@@ -38,6 +39,9 @@ async def capabilities():
         pass
     return clean(
         dict(
+            host_enabled=host_enabled(),
+            hosted_enabled=os.getenv("KINEMETIS_ALLOW_HOSTED") == "1",
+            compatible_enabled=bool(os.getenv("KINEMETIS_COMPATIBLE_URL")),
             cartpole=rl_available(),
             ollama=reachable,
             models=models,

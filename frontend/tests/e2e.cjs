@@ -6,17 +6,28 @@ const assert = require("node:assert/strict");
     headless: true,
   });
   try {
-    const p = await browser.newPage({ viewport: { width: 1440, height: 980 } });
+    const base = "http://127.0.0.1:" + (process.env.CHECK_PORT || 8765);
+    const file = require("node:path").resolve(
+      process.env.CHECK_DIR ||
+        require("node:path").join(__dirname, "../../.data"),
+      ".operator-token",
+    );
+    const password = require("node:fs").readFileSync(file, "utf8").trim();
+    const p = await browser.newPage({
+      viewport: { width: 1440, height: 980 },
+      httpCredentials: { username: "operator", password, origin: base },
+    });
     const errors = [];
     p.on("pageerror", (e) => {
       console.log(e.stack);
       errors.push(e.message);
     });
-    const base = "http://127.0.0.1:" + (process.env.CHECK_PORT || 8765);
     const state = async () => (await p.request.get(base + "/api/state")).json();
     const d = await state();
     assert.equal(d.config.worker.provider, "mock");
     assert.equal(d.config.supervisor.provider, "mock");
+    await p.goto(base + "/docs");
+    await p.locator("#reference .opblock").first().waitFor({ timeout: 10000 });
     await p.goto(base);
     const button = (name) =>
       p
@@ -95,7 +106,10 @@ const assert = require("node:assert/strict");
       if (await local.isEnabled()) {
         await local.click();
         assert.equal(
-          await p.locator("main details select").first().inputValue({ timeout: 4000 }),
+          await p
+            .locator("main details select")
+            .first()
+            .inputValue({ timeout: 4000 }),
           "ollama",
         );
         await button("Mock pair");

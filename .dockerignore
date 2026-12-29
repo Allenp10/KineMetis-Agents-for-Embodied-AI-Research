@@ -8,3 +8,12 @@ backend/**/__pycache__
 !configs
 !examples
 !requirements.txt
+**/.env*
+**/.operator-token
+**/.npmrc
+**/.data
+**/*.pem
+**/*.key
+**/*.db*
+**/credentials.json
+**/secrets.json

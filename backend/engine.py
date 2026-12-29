@@ -14,6 +14,7 @@ from . import (
 from .lifecycle import DONE, STOP
 from .messages import Action, Plan, Review
 from .remote import generate
+from .security import provider_allowed
 from .settings import settings
 from .store import clean, uid
 
@@ -31,6 +32,10 @@ class Engine:
         self.last_watch = 0
         self.experiments = experiments.Experiments(self)
         for t in self.s.tasks.values():
+            # Never carry command authority over a restart or a policy change.
+            if t.pop("grant", None):
+                with self.s.db:
+                    self.s.put("task", t)
             if t["active"] and t["state"] not in DONE:
                 if hold := t.pop("reservation", None):
                     t["tokens"] += hold["tokens"]
@@ -165,6 +170,13 @@ class Engine:
                     "WAITING_FOR_REVIEW": Review,
                 }[st]
                 agent = "worker" if kind == Action else "supervisor"
+                profile = self.config[agent]
+                if not provider_allowed(profile["provider"], profile["url"]):
+                    t.update(
+                        resume=st,
+                        gate="Model endpoint disabled by server policy. Review Settings before resuming.",
+                    )
+                    return self.move(t, "PAUSED")
                 t.update(active=True, call=uid())
                 observed_evidence = tools.evidence(self, t)
                 self.s.log(

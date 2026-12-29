@@ -79,8 +79,45 @@ export function SettingsPage() {
           <button onClick={localPreset} disabled={!runtime?.models?.length}>
             Ollama pair
           </button>
-          <button onClick={() => preset(true)}>Astra + DeepSeek preset</button>
+          <button
+            disabled={!runtime?.hosted_enabled}
+            onClick={() => preset(true)}
+          >
+            Astra + DeepSeek preset
+          </button>
         </div>
+        {!runtime?.hosted_enabled && (
+          <p>
+            Hosted models are off. Set KINEMETIS_ALLOW_HOSTED=1 on the server
+            and restart to enable OpenAI or DeepSeek.
+          </p>
+        )}
+        {parsed && (
+          <label>
+            Custom commands
+            <select
+              value={parsed.execution}
+              onChange={(e) => {
+                set(json({ ...parsed, execution: e.target.value }));
+                done(false);
+              }}
+            >
+              <option value="disabled">
+                Disabled · built-in simulations only
+              </option>
+              <option value="docker">Docker · isolated runner required</option>
+              <option value="host" disabled={!runtime?.host_enabled}>
+                Host · full operator privileges
+              </option>
+            </select>
+          </label>
+        )}
+        {parsed?.execution === "host" && (
+          <p>
+            Approved commands can access your files, network, credentials and
+            devices. Only use trusted code.
+          </p>
+        )}
         {["worker", "supervisor"].map(
           (r) =>
             parsed?.[r] && (
@@ -118,6 +155,11 @@ export function SettingsPage() {
                 ) && (
                   <label>
                     Base URL
+                    {parsed[r].provider === "compatible" && (
+                      <small>
+                        Must match KINEMETIS_COMPATIBLE_URL on the controller.
+                      </small>
+                    )}
                     <input
                       value={parsed[r].url || ""}
                       onChange={(e) => patch(r, "url", e.target.value)}
@@ -152,11 +194,19 @@ export function SettingsPage() {
             try {
               const cfg = JSON.parse(draft);
               if (
+                cfg.execution === "host" &&
+                config.execution !== "host" &&
+                !confirm(
+                  "Allow approved custom commands to run with your OS privileges?",
+                )
+              )
+                return;
+              if (
                 [cfg.worker, cfg.supervisor].some(
                   (a) => a.provider !== "mock",
                 ) &&
                 !confirm(
-                  "Enable live model requests? Resumed or new tasks may incur charges.",
+                  "Send objectives, instructions, memory, workspace excerpts and tool results to the selected models? New and resumed tasks may incur charges.",
                 )
               )
                 return;
@@ -193,7 +243,12 @@ export function SettingsPage() {
           <p>Checking local services…</p>
         )}
         <h2>Execution policy</h2>
-        <p>Simulation only · {config.execution} execution</p>
+        <p>Custom commands · {config.execution}</p>
+        <p>
+          Built-in navigation and training run locally. Custom commands always
+          need approval. Host execution also requires KINEMETIS_ALLOW_HOST=1 and
+          a server restart.
+        </p>
         <p>
           Use DATA_DIR on the server to select the project directory. Pricing
           arrays are USD per million input, cached input and output tokens.

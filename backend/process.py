@@ -6,6 +6,7 @@ import time
 
 import psutil
 
+from .security import host_enabled
 from .store import clean
 
 
@@ -39,11 +40,32 @@ async def run(e, t, argv, emit=None, internal=False, timeout=None, cid=None):
         GIT_CONFIG_GLOBAL=os.devnull,
     )
     docker = cfg["execution"] == "docker" and not internal
+    if (
+        not internal
+        and not docker
+        and not (cfg["execution"] == "host" and host_enabled())
+    ):
+        raise PermissionError("Custom commands disabled")
     if docker:
+        if "," in str(root) or not argv or argv[0].startswith("-"):
+            raise ValueError("Invalid runner inputs")
+        user = (
+            f"{os.getuid()}:{os.getgid()}"
+            if os.name == "posix" and os.getuid()
+            else "65534:65534"
+        )
         argv = [
             "docker",
             "run",
             "--rm",
+            "--pull=never",
+            "--user",
+            user,
+            "--read-only",
+            "--tmpfs",
+            "/tmp:rw,noexec,nosuid,nodev,size=128m",
+            "--env",
+            "HOME=/tmp",
             "--name",
             "kinemetis-" + cid,
             "--network=none",
@@ -87,15 +109,29 @@ async def run(e, t, argv, emit=None, internal=False, timeout=None, cid=None):
 
     async def drain(stream, key):
         count = 0
-        while block := await stream.read(4096):
+        # Assemble a complete line before redaction, including split JSONL events.
+        pending = b""
+        while True:
+            block = await stream.read(4096)
             count += len(block)
             if count > 4000000:
                 raise RuntimeError("Output limit")
-            text = clean(block.decode(errors="replace"))
+            pending += block
+            end = pending.rfind(b"\n") + 1 if block else len(pending)
+            if len(pending) - end > 262144:
+                raise RuntimeError("Line limit")
+            if not end and block:
+                continue
+            if not end:
+                break
+            text = clean(pending[:end].decode(errors="replace"))
+            pending = pending[end:]
             output[key] = (output[key] + text)[-12000:]
             e.s.log(t, "worker", key, text, correlation=cid)
             if emit:
                 emit(text, key)
+            if not block:
+                break
 
     async def monitor():
         while p.returncode is None:

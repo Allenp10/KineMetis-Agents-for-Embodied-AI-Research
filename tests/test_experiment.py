@@ -1,11 +1,9 @@
-from fastapi.testclient import TestClient
+from conftest import local_client
 from test_flow import H, wait
-
-from backend.main import create_app
 
 
 def test_training(tmp_path):
-    with TestClient(create_app(tmp_path, 0.01), headers=H) as c:
+    with local_client(tmp_path, 0.01, headers=H) as c:
         c.post(
             "/api/tasks", json=dict(objective="Test training", demo="training")
         ).raise_for_status()
@@ -18,7 +16,7 @@ def test_training(tmp_path):
 
 
 def test_stop(tmp_path):
-    with TestClient(create_app(tmp_path, 0.01), headers=H) as c:
+    with local_client(tmp_path, 0.01, headers=H) as c:
         k = c.post("/api/experiments", json={"delay": 2}).json()["id"]
         wait(c, "WAITING_FOR_TOOL")
         c.post("/api/experiments/" + k + "/cancel").raise_for_status()

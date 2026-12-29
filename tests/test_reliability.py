@@ -2,17 +2,16 @@ import asyncio
 import sqlite3
 
 import pytest
-from fastapi.testclient import TestClient
+from conftest import local_client
 from test_flow import H, wait
 
 from backend.engine import Engine
-from backend.main import create_app
 from backend.messages import Objective
 from backend.store import Store, uid
 
 
 def test_controls(tmp_path):
-    with TestClient(create_app(tmp_path, 0.05), headers=H) as c:
+    with local_client(tmp_path, 0.05, headers=H) as c:
         t = c.post("/api/tasks", json=dict(objective="Budget stop", budget=1)).json()
         wait(c, "BUDGET_EXCEEDED")
         url = "/api/tasks/" + t["id"]
@@ -77,7 +76,7 @@ def test_max_reviews(tmp_path):
 def test_security(tmp_path, monkeypatch):
     secret = "fake-API-value-secret"
     monkeypatch.setenv("OPENAI_API_KEY", secret)
-    with TestClient(create_app(tmp_path, 0.05)) as c:
+    with local_client(tmp_path, 0.05) as c:
         assert c.post("/api/tasks", json={}).status_code == 403
         assert (
             c.get("/api/state", headers={"Host": "attacker.invalid"}).status_code == 403

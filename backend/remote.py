@@ -6,6 +6,7 @@ import time
 import httpx
 
 from .accounting import measure, reserve
+from .security import provider_allowed
 from .settings import Agent
 from .store import clean
 
@@ -51,6 +52,8 @@ def payload(a, prompt):
 
 
 async def stream(a, prompt, acc, heartbeat):
+    if not provider_allowed(a.provider, a.url):
+        raise PermissionError("Model endpoint disabled")
     key = os.getenv(a.provider.upper() + "_API_KEY")
     if not key and a.provider in ("openai", "deepseek"):
         raise PermissionError
@@ -89,6 +92,8 @@ async def stream(a, prompt, acc, heartbeat):
 
 async def generate(e, t, role, kind, evidence, mock):
     a = Agent.model_validate(e.config[role])
+    if not provider_allowed(a.provider, a.url):
+        raise PermissionError("Model endpoint disabled")
     rates = (
         [0, 0, 0] if a.provider == "mock" else e.config["prices"].get(a.model, [0] * 3)
     )
