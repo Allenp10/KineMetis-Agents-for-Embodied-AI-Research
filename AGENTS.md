@@ -1,0 +1,2 @@
+# Project conventions
+Use Python 3.11+, typed Pydantic messages, SQLite migrations and TypeScript. Keep a single scheduler writer. Persist intent before side effects. Never automatically replay uncertain tool calls. Keep model text separate from authority. Never expose private reasoning, secrets or raw provider failures. Use mock providers in tests. Require explicit permission before paid calls or physical control. Keep simulation the default. Run pytest, Ruff and the frontend build before delivery. Record actual test results and unverified paths.

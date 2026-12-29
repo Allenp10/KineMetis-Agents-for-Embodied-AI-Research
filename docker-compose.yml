@@ -1,0 +1,22 @@
+services:
+  control:
+    build:
+      context: .
+      target: controller
+    ports:
+      - "127.0.0.1:8765:8765"
+    volumes:
+      - lab-data:/data
+    environment:
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      COMPATIBLE_API_KEY: ${COMPATIBLE_API_KEY:-}
+      RESEARCH_HOSTS: ${RESEARCH_HOSTS:-}
+    init: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 2g
+    pids_limit: 256
+volumes:
+  lab-data:

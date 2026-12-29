@@ -1,0 +1,14 @@
+.venv/
+.env
+.data/
+node_modules/
+dist/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+*.log
+.test*/
+.test-*.png
+.venv-rl/
+.local/

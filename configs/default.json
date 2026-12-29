@@ -1,0 +1,4 @@
+{
+ "worker":{"provider":"mock","role":"Engineering worker","model":"offline"},
+ "supervisor":{"provider":"mock","role":"Technical supervisor","model":"offline"}
+}

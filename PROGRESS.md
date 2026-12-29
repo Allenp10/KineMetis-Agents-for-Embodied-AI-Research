@@ -1,0 +1,22 @@
+# Progress
+- [x] Inspect workspace, runtimes and provider documentation
+- [x] Offline vertical slice
+- [x] Providers and accounting
+- [x] Engineering workspace
+- [x] Experiments
+- [x] Dashboard, reliability and documentation
+
+## Verified locally on Windows
+
+- Python 3.12 environment, locked frontend install, TypeScript and Vite production build. Ruff checks and formatting are clean. 26 pytest cases passed. Starlette reports a TestClient/httpx deprecation warning.
+- Disposable Chrome end-to-end run completed seven tasks, including human approval, revision, training, a queued three-seed study, history replay and file inspection. Inspected desktop, mobile and study renderings.
+- Local FastAPI dashboard and API served on 127.0.0.1:8765. SQLite history survived restarts. The .env file is ignored and the active pair remains mock.
+- The Ollama service on 127.0.0.1:11434 listed qwen3.5:4b and qwen3.5:9b through both inventory endpoints. Dashboard preset selection verified without a generation request.
+- PyTorch 2.16.0 CPU, Gymnasium 1.4.0 and Stable-Baselines3 2.9.2 installed in .venv-rl. A six-round PPO baseline completed. Its validation winner scored 494.52 on fresh seeds. See docs/CARTPOLE.md.
+
+## Scope and future work
+
+- OpenAI, DeepSeek, compatible chat, Ollama and vLLM transport code has synthetic HTTP coverage only. No paid API calls, real LLM generation, hardware commands, external research calls or system installs were performed. Provider access and live output quality remain unverified.
+- The service is designed for a trusted single operator. Host commands require careful review. Docker and Compose are supplied but could not be run here because the Docker CLI is absent on Windows and in Ubuntu. Linux and macOS launchers remain unverified.
+- The optional GPU training, ROS 2, MuJoCo, Isaac Sim/Lab, LeRobot, Hugging Face, tracking services, vector retrieval and distributed databases are not integrated. Custom training and evaluation jobs can use the JSONL adapter. Codex was evaluated as a potential nested executor only.
+- Use scripts/browser_check.py for isolated UI verification and rerun pytest, Ruff and the frontend build after changes. Next engineering priorities include storage pagination, production sandboxing and provider-specific contract verification subject to operator authorization.

@@ -1,0 +1,56 @@
+"""Exercise a disposable loopback controller without touching the operator database."""
+
+import asyncio
+import os
+import socket
+import sys
+import tempfile
+from pathlib import Path
+
+import uvicorn
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+
+async def check(directory):
+    from backend.main import create_app
+
+    for role in ("WORKER", "SUPERVISOR"):
+        os.environ[role + "_PROVIDER"] = "mock"
+        os.environ[role + "_MODEL"] = "offline"
+        os.environ.pop(role + "_URL", None)
+    for key in list(os.environ):
+        if key.endswith("_API_KEY") or key == "PROJECTS_DIR":
+            os.environ.pop(key, None)
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+        server = uvicorn.Server(
+            uvicorn.Config(
+                create_app(directory, 0.04), log_level="warning", access_log=False
+            )
+        )
+        task = asyncio.create_task(server.serve(sockets=[sock]))
+        try:
+            while not server.started:
+                if task.done():
+                    raise RuntimeError("Controller unavailable")
+                await asyncio.sleep(0.05)
+            proc = await asyncio.create_subprocess_exec(
+                "node",
+                "frontend/tests/e2e.cjs",
+                "--demo",
+                "--exercise",
+                cwd=ROOT,
+                env={**os.environ, "CHECK_PORT": str(port)},
+            )
+            return await proc.wait()
+        finally:
+            server.should_exit = True
+            await task
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory(prefix=".test-browser-", dir=ROOT) as directory:
+        sys.exit(asyncio.run(check(directory)))

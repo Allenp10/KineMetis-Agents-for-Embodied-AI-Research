@@ -1,0 +1,41 @@
+# Operator guide
+
+## Task lifecycle
+
+Choose **New task**. Priority 5 runs first among eligible work. A parent is a tree relationship. A dependency blocks scheduling until it completes. Use Ctrl or Cmd to select multiple dependencies. Agent roles are fixed to one planning/review supervisor and one engineering worker. Choose Operator for manual disposition. A supervisor plan is a checklist within one task. Create separately scheduled subtasks in the form.
+
+Use **Tasks** to switch between the board and the tree. Click a task to see the plan, latest review, instructions, results and report. Pause takes effect between steps. An already running process can finish. Background experiments keep running when agent decisions pause. Use **Cancel job** for training. Cancelling the parent task stops its attached job. Cancelling a task does not undo effects. The controller will ask for a fresh approval before executing a sensitive tool. Reject by cancelling, or give instructions and retry from planning. A human override records a manual disposition.
+
+Use **Conversations** to send an instruction to the next agent step. Earlier instructions outside the bounded window stay in history. **History** supports text, task, role and start-time filters, JSON export and local replay. Replay only changes the event display. **Memory** supports project, shared, worker and supervisor notes. Include trusted references when editing. Treat generated records as unverified.
+
+## Workspaces and files
+
+The default project root is `.data`. Set DATA_DIR to a dedicated directory before launch to switch projects. Only one controller may own it. The SQLite database is control.db. Files reside in work/<task-id>. Stop the service before copying the entire directory for backup. The workspace picker can seed an empty folder, a navigation example or an optional PPO project. To import an existing project set PROJECTS_DIR to a directory containing approved project folders and restart. Audit them first. The importer copies common text source formats, skips hidden paths, common secret filenames, links and large files, and caps imports at 1,000 files and 10 million characters. It does not copy Git metadata or installed environments. Place reviewed PDFs or datasets into a paused task folder manually.
+
+Use **Code & artifacts** for sanitized text previews up to 1 MB, before and after views of the latest registry edit, diff history, binary downloads, selected image and video previews and reports. Commands can change files independently of the registry. Use approved Git status and diff commands for such work. The rollback tool restores the last registry change only when the current content still matches. Approved Git commits use tracked files. Initialize, configure local identity and stage explicitly as needed.
+
+## Experiment protocol
+
+GridWorld uses a six-by-six deterministic grid with a wall and four actions. A successful terminal move earns 20, other moves cost one, and episodes stop after 60 moves. The Q table uses a discount of 0.95 with decreasing exploration. Reward is a ten-episode training mean, evaluation is a greedy rollout, and loss is the latest episode's mean squared temporal difference error. Seed 42 and 400 episodes are the defaults. A successful run demonstrates this small environment only.
+
+**Experiments** runs standalone training on a separate process, tracks JSON metrics, saves two Q tables, and records duration, source, memory and the first NVIDIA GPU when available. Reproduce creates a new GridWorld run with the original configuration using the currently installed example. Compare source hashes before interpreting results. Select another run to overlay its metrics. Logs remain in History. A checkpoint is a learned policy, with no optimizer or RNG resumption.
+
+The worker can request a custom train or evaluation job with an argument array and a timeout. Approve the exact code and parameters only after review. Emit newline-delimited JSON to stdout with numeric step and optional reward, loss, evaluation, success and a checkpoint path relative to the task folder. Flush each line. The controller monitors progress without repeated LLM calls and returns the final samples to the worker. The dashboard keeps up to 2,000 recent metric points per job. Acknowledged external effects cannot be rolled back.
+
+The Windows workspace has a dedicated CPU PyTorch environment. Under **Experiments**, select **CartPole-v1 · PPO**, choose rounds and click **Start training**. One round trains for 2,048 steps and runs 25 evaluation episodes. The dashboard highlights the best validation checkpoint and any large drops. Reproduce uses the installed code and original parameters. A single training seed creates one run. Enter multiple distinct seeds separated by commas to queue a study with one run per seed. The study shows the mean and population standard deviation of final evaluations from completed runs only. Queued jobs can be cancelled. After a restart the scheduler resumes untouched queued jobs and flags uncertain dispatches.
+
+For an editable PPO project, install the rl extra in the execution environment, select the CartPole workspace template, then have a configured worker request an experiment with this argument array
+
+```json
+{"mode":"train","name":"PPO seed 42","argv":["python","train_ppo.py","--seed","42","--rounds","10"],"seed":42,"dataset":"CartPole-v1","timeout":3600}
+```
+
+The adapter uses [Stable-Baselines3 PPO](https://stable-baselines3.readthedocs.io/en/master/modules/ppo.html), [Gymnasium CartPole](https://gymnasium.farama.org/environments/classic_control/cart_pole/) and [deterministic evaluation](https://stable-baselines3.readthedocs.io/en/master/common/evaluation.html). It records five evaluation seeds per training checkpoint and flags drops over 50 points. The built-in standalone adapter was exercised with CPU PyTorch on Windows. Custom worker experiments run under the configured command runner and require their own installed packages.
+
+## Permissions and incidents
+
+Every arbitrary command, code execution, Git operation, research request, PDF extraction, rollback, edit, non-agent file overwrite and custom experiment requires operator approval. The built-in validator and GridWorld run fixed trusted scripts in isolated Python mode. The filesystem registry denies traversal, links, hidden files and reserved names. No external paths or hardware-specific operations are provided. Do not approve host code you have not inspected, including code from a repository, model or research document. Host approval does not limit the child to the displayed folder. Disconnect physical devices and remove cloud credentials before using untrusted workloads.
+
+For extra process isolation build `docker build --target runner -t kinemetis-runner .` on the native host, then set execution to docker in Settings. The optional runner mounts only the task folder, disables networking, drops capabilities and limits processes, CPU and memory. It needs an accessible Docker daemon. The fixed navigation and grid examples still run in the controller environment. Remote provider requests and allowlisted research use the controller network. RESEARCH_HOSTS is empty by default. Add only trusted HTTPS domains, for example api.openalex.org for literature, and check their access requirements. No automatic redirects.
+
+Budget or context pauses require reviewing task and project limits before resuming. If a crash leaves an uncertain operation, inspect History, the recorded PID, files, external state and any running containers before retrying from plan. Stop orphan jobs first. An interrupted process may have completed outside the controller. A provider reservation retained after a crash is a conservative estimate. Check invoices independently.
