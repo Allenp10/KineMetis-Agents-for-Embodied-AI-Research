@@ -242,8 +242,8 @@ def create_app(root=None, delay=0.35):
         root = s.folder(t)
         if not name:
             return tools.files(root)
-        p = tools.path(root, name)
-        if not p.is_file():
+        p = tools.existing_file(root, name)
+        if p is None:
             raise HTTPException(404)
         if p.suffix.lower() in (
             ".jpg",

@@ -10,7 +10,8 @@
 
 - Apache 2.0 release checks verified the Python wheel's license expression and three notice files. The production dashboard included 80 dependency license entries, the project license and notices, and Swagger UI's separate upstream notices. All seven mock browser tasks passed with this build.
 
-- Python 3.12 environment, locked frontend install, TypeScript and Vite production build. Ruff checks and formatting are clean. 37 pytest cases passed. Starlette reports a TestClient/httpx deprecation warning.
+- Python 3.12 environment, locked frontend install, TypeScript and Vite production build. Ruff checks and formatting are clean. 38 pytest cases passed, including exact file selection and download handling. Starlette reports a TestClient/httpx deprecation warning.
+- A clean frozen-lockfile install, build and pnpm audit passed after blocking the optional Scarf install script flagged by the first hosted run.
 - Security pass verified authentication and rotation, request origin checks, command restrictions, approval after restart, blocked provider profiles, key destination checks and redaction. The local controller rejected unauthenticated requests and preserved the saved task count after restart. Mock providers remain active and custom commands are disabled.
 - Verified the local Swagger UI and authenticated event stream with the disposable Chrome test. Gitleaks detected a synthetic operator credential, actionlint accepted the CI workflow, pnpm audit found no known advisories and PyPI metadata reported no active advisories for the 41 checked pins. These results are a snapshot.
 - Disposable Chrome end-to-end run completed seven tasks, including human approval, revision, training, a queued three-seed study, history replay and file inspection. Inspected desktop, mobile and study renderings.
@@ -21,7 +22,7 @@
 
 ## Scope and future work
 
-- Docker runner arguments and failure handling were tested with a simulated launch. Live container isolation and the hosted GitHub Actions and CodeQL jobs remain unverified. Dependabot alerts are enabled. Verify GitHub secret scanning, push protection and private reporting at publication. The [security policy](SECURITY.md) explains the local operator boundary.
+- Docker runner arguments and failure handling were tested with a simulated launch. Live container isolation remains unverified. GitHub secret scanning, push protection, private vulnerability reporting and Dependabot alerts are enabled. See the [public workflow results](https://github.com/Allenp10/KineMetis-Agents-for-Embodied-AI-Research/actions/workflows/checks.yml) and [security policy](SECURITY.md).
 
 - OpenAI, DeepSeek, compatible chat, Ollama and vLLM transport code has synthetic HTTP coverage only. No paid API calls, real LLM generation, hardware commands, external research calls or system installs were performed. Provider access and live output quality remain unverified.
 - The service is designed for a trusted single operator. Host commands require careful review. Docker and Compose are supplied but could not be run here because the Docker CLI is absent on Windows and in Ubuntu. Linux and macOS launchers remain unverified.

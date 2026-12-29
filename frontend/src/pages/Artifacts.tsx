@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import {
   useApp,
   api,
+  artifactEndpoint,
   Obj,
   Empty,
   Code,
@@ -18,17 +19,30 @@ export function Artifacts() {
     [text, read] = useState("");
   const t = tasks.find((x: Obj) => x.id === key);
   useEffect(() => {
-    if (key) api("files/" + key).then(files);
-  }, [key, t?.updated]);
-  const url = link(key, f),
+    let active = true;
+    if (t)
+      api(artifactEndpoint(t.id)).then((names) => {
+        if (active) files(names);
+      });
+    return () => {
+      active = false;
+    };
+  }, [t?.id, t?.updated]);
+  const url = t && f ? link(t.id, f) : "",
     image = /\.(png|jpe?g|webp)$/i.test(f),
     video = /\.(mp4|webm)$/i.test(f),
     binary = /\.(pt|pth|bin|zip|safetensors)$/i.test(f);
   useEffect(() => {
-    if (f && !image && !video && !binary)
+    let active = true;
+    if (url && !image && !video && !binary)
       fetch(url)
         .then((r) => r.text())
-        .then(read);
+        .then((data) => {
+          if (active) read(data);
+        });
+    return () => {
+      active = false;
+    };
   }, [url, t?.updated]);
   if (!t) return <Empty>Task files will appear here.</Empty>;
   return (
@@ -37,6 +51,8 @@ export function Artifacts() {
         id={key}
         change={(v) => {
           set(v);
+          files([]);
+          read("");
           choose("");
         }}
       />

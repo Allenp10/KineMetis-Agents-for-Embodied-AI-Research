@@ -76,9 +76,10 @@ async def execute(e, t, a):
     return await registry[a.tool][2](e, t, e.s.folder(t), a.tool, **a.args)
 
 
-def path(root, name):
+def validate_name(name: str) -> None:
     if (
         not name
+        or "\x00" in name
         or "\\" in name
         or ":" in name
         or name.startswith("/")
@@ -91,6 +92,10 @@ def path(root, name):
         )
     ):
         raise ValueError("Restricted path")
+
+
+def path(root, name):
+    validate_name(name)
     p = root / name
     if (
         not p.resolve().is_relative_to(root)
@@ -100,6 +105,20 @@ def path(root, name):
     ):
         raise ValueError("Restricted link")
     return p
+
+
+def existing_file(root, name: str):
+    """Select exact on-disk entries for previews and downloads, one level at a time."""
+    validate_name(name)
+    current = root
+    for part in name.split("/"):
+        if not current.is_dir():
+            return None
+        entry = next((p for p in current.iterdir() if p.name == part), None)
+        if entry is None:
+            return None
+        current = path(root, entry.relative_to(root).as_posix())
+    return current if current.is_file() else None
 
 
 def files(root):

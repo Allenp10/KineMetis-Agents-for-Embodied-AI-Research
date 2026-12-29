@@ -172,6 +172,25 @@ def test_fresh_approval_after_restart(tmp_path):
     e.s.db.close()
 
 
+def test_artifact_lookup_uses_exact_workspace_entries(tmp_path):
+    with local_client(tmp_path, headers={"X-Control": "1"}) as c:
+        task = c.post(
+            "/api/tasks", json={"objective": "Test downloads", "assignee": "human"}
+        ).json()
+        root = tmp_path / "work" / task["id"]
+        (root / "reports").mkdir(parents=True, exist_ok=True)
+        name = "reports/results #1 & 2.txt"
+        (root / name).write_text("completed")
+        endpoint = "/api/files/" + task["id"]
+        assert name in c.get(endpoint).json()
+        for download in (True, False):
+            res = c.get(endpoint, params={"name": name, "download": download})
+            assert res.status_code == 200 and res.text == "completed"
+        for missing in ("reports", "reports/absent.txt", name.upper()):
+            assert c.get(endpoint, params={"name": missing}).status_code == 404
+        assert c.get(endpoint, params={"name": "reports/.hidden"}).status_code == 400
+
+
 def test_redaction(tmp_path):
     token = security.operator_token(tmp_path)
     for text in [

@@ -49,8 +49,12 @@ export const stopped = [
   "BUDGET_EXCEEDED",
 ];
 export const running = (t: Obj) => !stopped.includes(t.state);
+export function artifactEndpoint(id: string) {
+  if (!/^[0-9a-f]{12}$/.test(id)) throw Error("Invalid task ID");
+  return "files/" + encodeURIComponent(id);
+}
 export const link = (id: string, f: string) =>
-  "/api/files/" + id + "?name=" + encodeURIComponent(f);
+  "/api/" + artifactEndpoint(id) + "?name=" + encodeURIComponent(f);
 export function Code({ text, lang = "json" }: { text: string; lang?: string }) {
   return (
     <pre
