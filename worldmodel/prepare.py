@@ -66,7 +66,7 @@ def cool(read=temperature, sleep=time.sleep, hot=85, cold=75, limit=900):
     while now > cold and first >= hot:
         if waited >= limit:
             raise RuntimeError(
-                "The GPU did not cool down. Check the fans and try again."
+                "The GPU stayed hot. Check the fans and close other programs that use it."
             )
         sleep(5)
         waited += 5

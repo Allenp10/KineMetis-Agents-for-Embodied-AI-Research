@@ -114,3 +114,46 @@ def test_hot_gpu_pauses_until_cool():
     assert prepare.cool(reader(90, 82, 76, 75), skip) == (90, 15)
     with pytest.raises(RuntimeError):
         prepare.cool(lambda: 95, skip, limit=10)
+
+
+def test_kernel_ridge_matches_ordinary_ridge():
+    torch = pytest.importorskip("torch")
+    from worldmodel import readout
+
+    draw = torch.Generator().manual_seed(0)
+    x = torch.randn(30, 4, 2, generator=draw)
+    y = x.flatten(1).double()[:, :3] + 5
+    fit, ask = torch.arange(20), torch.arange(20, 30)
+    guess = readout.ridge(readout.gram(x), y, fit, ask, 0.1)
+    a = x.flatten(1).double() / 8**0.5
+    middle, level = a[fit].mean(0), y[fit].mean(0)
+    c = a[fit] - middle
+    penalty = 0.1 * (c**2).sum(1).mean() * torch.eye(8, dtype=torch.float64)
+    weights = torch.linalg.solve(c.T @ c + penalty, c.T @ (y[fit] - level))
+    assert torch.allclose(guess, (a[ask] - middle) @ weights + level, atol=1e-5)
+
+
+def test_reader_size_is_the_same_for_both_grids_and_error_is_in_mm():
+    torch = pytest.importorskip("torch")
+    from worldmodel import readout
+
+    model = readout.Reader(width=8)
+    assert (
+        model(torch.zeros(2, 64, 8)).shape
+        == model(torch.zeros(2, 256, 8)).shape
+        == (2, 6)
+    )
+    squared = np.array([3e-6, 3e-6, 1.0])
+    assert readout.rmse_mm(squared, np.array([0, 1])) == pytest.approx(1)
+    demos = np.array([0, 1, 1])
+    assert readout.interval(squared * 4, squared, demos, np.array([0, 1])) == [1, 1]
+
+
+def test_verifier_agrees_with_the_training_code_on_windows_and_units():
+    from worldmodel import verify
+
+    path = np.cumsum(np.random.default_rng(1).normal(scale=0.002, size=(40, 3)), axis=0)
+    for horizon in (1, 5, 10):
+        expected = np.flatnonzero(data.moving_windows(path, horizon)).tolist()
+        assert verify.moving(path, horizon) == expected
+    assert verify.error_mm(np.full((4, 3), 0.001), np.zeros((4, 3))) == pytest.approx(1)

@@ -25,6 +25,9 @@ Packages are those of the LIBERO runner, plus `h5py` 3.16.0.
   `bfloat16` changed them badly.
 - **Jumping to a state.** Setting a simulator state does not reset the arm controller. Reload
   the scene first, or the next step can be wrong by about a centimetre.
+- **Grid.** Use 8x8 patches. 16x16 did not locate the bowl meaningfully better.
+- **One-step bowl error.** Do not use it to judge a model. The position reader is less accurate
+  than the movement it would measure.
 - **Test data.** `Demos` refuses to open the test split.
 
 ## Commands
@@ -36,6 +39,8 @@ python -m worldmodel.replay DEMOS.hdf5 TASK.bddl --part 0 --parts 4
 python -m worldmodel.prepare render DEMOS.hdf5 OUTPUT_FOLDER --bddl TASK.bddl --part 0 --parts 2
 python -m worldmodel.prepare encode DEMOS.hdf5 OUTPUT_FOLDER --model MODEL_FOLDER
 python -m worldmodel.prepare check DEMOS.hdf5 OUTPUT_FOLDER --model MODEL_FOLDER
+python -m worldmodel.readout OUTPUT_FOLDER
+python -m worldmodel.verify OUTPUT_FOLDER
 python -m pytest --noconftest tests/test_worldmodel.py
 ```
 

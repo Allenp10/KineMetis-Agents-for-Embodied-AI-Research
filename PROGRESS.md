@@ -8,6 +8,26 @@
 
 ## Verified locally on Windows
 
+### World models M1, part 3: 8x8 or 16x16 patch grid (31 December 2026)
+
+Development result on one task and eight validation demonstrations. No world model was trained and the test split stayed sealed.
+
+- **Decision: keep 8x8.** The rule was set before any result: keep 8x8 unless it raises bowl error after pickup by 2 mm or more, for the attention reader.
+
+| Bowl error after pickup, 577 frames | 8x8 | 16x16 | Difference (95% interval) |
+|---|---|---|---|
+| Attention reader, three seeds | 10.38 mm | 10.27 mm | +0.12 mm (-0.56 to 0.75) |
+| Ridge regression | 11.24 mm | 11.10 mm | +0.14 mm (-0.35 to 0.71) |
+| Always guess the average training position | 77.79 mm | 77.79 mm | |
+
+- Errors are per coordinate. Intervals resample eight demonstrations and do not cover other tasks.
+- **Arm position is mixed.** After pickup, 8x8 was 1.24 mm worse with the attention reader (0.89 to 1.55) and 0.56 mm better with ridge (-1.55 to 0.35). The 16x16 ridge strength was the smallest value tried, so its best setting may lie outside the range.
+- **The reader limits what can be shown.** Over windows where the bowl moves, assuming it stays still is wrong by 5.8, 23.2, 41.9 and 84.5 mm at 1, 5, 10 and 25 steps. The 8x8 reader is wrong by 10 to 11 mm even when given the true future frame. One-step bowl forecasts therefore cannot be judged through this reader. The main 10-step measure can.
+- Readers fit training data to about 2 mm but validation to about 8 mm over all frames, and `demo_49` was about twice as bad as the others. With 34 training demonstrations, some overfitting is likely.
+- `worldmodel/verify.py` recomputed every bowl error from saved arrays with no mismatch. It does not cover arm errors or intervals.
+- The first attempt stopped before any comparison, because a game was using the GPU. Finished readers are now saved as they complete.
+- **Tests.** The 124 existing tests and Ruff pass on Windows. The 12 world model tests pass in the Linux environment.
+
 ### World models M1, part 2: rendered frames and V-JEPA 2 features (31 December 2026)
 
 Nothing has been trained. The eight test demonstrations were not rendered or encoded.
