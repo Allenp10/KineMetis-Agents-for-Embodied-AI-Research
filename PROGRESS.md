@@ -8,6 +8,35 @@
 
 ## Verified locally on Windows
 
+### World models M1, part 4: first world model against a shuffled-action control (1 January 2027)
+
+First signal from one training seed, one task and eight validation demonstrations. Not a finding yet. The test split stayed sealed.
+
+- **The model uses the actions.** The rule was set before any score: the real-action model must have lower bowl error at 10 steps while the bowl moves, and the 95% interval of the difference must exclude zero.
+
+| Bowl error while it moves | 1 step | 5 steps | **10 steps (main)** | 25 steps |
+|---|---|---|---|---|
+| Windows | 337 | 501 | **564** | 577 |
+| Trained on real actions | 11.11 mm | 10.73 mm | **11.03 mm** | 13.09 mm |
+| Trained on shuffled actions | 11.41 mm | 12.36 mm | **15.02 mm** | 21.78 mm |
+| Real-action model given the wrong actions | 10.84 mm | 15.66 mm | **24.90 mm** | 45.77 mm |
+| Bowl stays still, read from the current frame | 12.06 mm | 23.94 mm | **41.41 mm** | 83.65 mm |
+| Reader shown the true future frame | 11.17 mm | 10.09 mm | **10.00 mm** | 10.01 mm |
+| Real minus shuffled, 95% interval | -0.55 to -0.16 | -2.70 to -0.56 | **-5.18 to -2.91** | -11.07 to -6.29 |
+
+- Errors are per coordinate. Intervals resample the eight demonstrations. They do not cover training seeds or other tasks.
+- At 10 steps the real-action model was better in all eight demonstrations. `demo_49` was again the worst, at 21.5 mm.
+- **Where the real-action model was worse.** While the bowl was still, its error was slightly higher than the control at 5 steps (4.15 against 3.94 mm) and 25 steps (2.86 against 2.09 mm), with intervals that exclude zero.
+- **One step shows nothing useful,** as the grid check predicted. All errors there are about the size of the reader's own error.
+- **The control is strong for a reason.** All demonstrations perform the same task in a similar way, so a model that ignores actions can still continue the usual motion.
+- **Not shown.** All actions came from successful demonstrations. Wrong actions make the forecast worse, which shows the model reacts to them, not that it predicts their true outcome. That needs new actions replayed in the simulator before any planning.
+- 25-step forecasts run beyond the 10 steps used in training.
+- Both models have 3.8 million parameters and shared starting weights, batches, dropout and 2,000 updates. Final weights were scored. Ten-step validation feature error ended at 0.228 (real) and 0.245 (shuffled).
+- The job was stopped after the real-action model finished and the control had reached 250 updates. The control resumed from that checkpoint. GPU time including cooling and the timing run was about 75 minutes.
+- `worldmodel/verify.py --forecasts 0` recomputed the moving-bowl errors and window counts with no mismatch, and its own resampling gave intervals within 0.03 mm. It does not cover still-bowl, arm or feature errors.
+- Saved on the Linux drive, not in Git. SHA-256: `real-0.pt` `262a73bf482dc4e486877069b47ea80e32f270f00b4a703f15fbaa54ef5f4b91`, `shuffled-0.pt` `a69f335ea5d21603b41e6645769b73644876ac002e39d52581496bd889b8cc5f`, `forecasts-0.npz` `946a6b454776ccbc050f90f14baa8ba0c175644fc1599dab4cb5e6bbebfdf238`.
+- **Tests.** The 124 existing tests and Ruff pass on Windows. The 15 world model tests pass in the Linux environment. TypeScript and the Vite production build passed with no frontend changes.
+
 ### World models M1, part 3: 8x8 or 16x16 patch grid (31 December 2026)
 
 Development result on one task and eight validation demonstrations. No world model was trained and the test split stayed sealed.

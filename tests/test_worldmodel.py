@@ -157,3 +157,42 @@ def test_verifier_agrees_with_the_training_code_on_windows_and_units():
         expected = np.flatnonzero(data.moving_windows(path, horizon)).tolist()
         assert verify.moving(path, horizon) == expected
     assert verify.error_mm(np.full((4, 3), 0.001), np.zeros((4, 3))) == pytest.approx(1)
+
+
+def test_windows_never_cross_recordings():
+    pytest.importorskip("torch")
+    from worldmodel import dynamics
+
+    rows = dynamics.starts([6, 5], 2).tolist()
+    assert rows == [2, 3, 8]
+    owner = [0] * 6 + [1] * 5
+    assert all(owner[r - 2] == owner[r + 2] for r in rows)
+
+
+def test_forecast_cannot_see_the_future_and_reacts_to_actions():
+    torch = pytest.importorskip("torch")
+    from worldmodel import dynamics
+
+    torch.manual_seed(0)
+    model = dynamics.Dynamics(width=8, size=16, layers=1, heads=2, cells=4).eval()
+    seen, actions = torch.randn(1, 3, 4, 8), torch.randn(1, 6, 7)
+    start = list(dynamics.rollout(model, seen, actions, 4))
+    assert torch.equal(start[3], seen[:, -1])  # An untrained model predicts no change.
+    torch.nn.init.normal_(model.outputs.weight)
+    before = list(dynamics.rollout(model, seen, actions, 4))
+    later = actions.clone()
+    later[:, 4] += 1  # Used from the third predicted step onwards.
+    after = list(dynamics.rollout(model, seen, later, 4))
+    assert torch.equal(before[0], after[0]) and torch.equal(before[1], after[1])
+    assert not torch.allclose(before[2], after[2])
+
+
+def test_both_arms_draw_the_same_windows():
+    torch = pytest.importorskip("torch")
+    from worldmodel import dynamics
+
+    rows = torch.arange(100, 200)
+    first, second = dynamics.batch_rows(rows, 0, 5), dynamics.batch_rows(rows, 0, 5)
+    assert torch.equal(first[0], second[0]) and torch.equal(first[1], second[1])
+    assert not torch.equal(first[0], first[1])
+    assert not torch.equal(first[0], dynamics.batch_rows(rows, 0, 6)[0])
