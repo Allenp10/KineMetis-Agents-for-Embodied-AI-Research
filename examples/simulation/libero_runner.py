@@ -3,6 +3,7 @@
 import hashlib
 import importlib.metadata as md
 import json
+import os
 import re
 import subprocess
 import sys
@@ -78,8 +79,11 @@ def valid_assets(revision):
         return False
 
 
-def environment():
+def environment(egl_device=None):
+    """Leave CUDA_VISIBLE_DEVICES unset. Robosuite reads it as the EGL device number."""
+    selected = {} if egl_device is None else {"MUJOCO_EGL_DEVICE_ID": str(egl_device)}
     return {
+        **selected,
         "PATH": f"{PYTHON.parent}:/usr/bin:/bin:/usr/lib/wsl/lib",
         "HOME": str(Path.cwd()),
         "HF_HOME": str(BASE / "cache"),
@@ -93,10 +97,23 @@ def environment():
         "NUMBA_CACHE_DIR": str(BASE / "numba"),
         "PYOPENGL_PLATFORM": "egl",
         "TOKENIZERS_PARALLELISM": "false",
-        "CUDA_VISIBLE_DEVICES": "0",
         "OMP_NUM_THREADS": "1",
         "LD_LIBRARY_PATH": "/usr/lib/wsl/lib",
     }
+
+
+def find_egl_device(egl):
+    """Index of the first EGL device that starts. Robosuite tries a single device."""
+    for index, device in enumerate(egl.eglQueryDevicesEXT()):
+        try:
+            display = egl.eglGetPlatformDisplayEXT(
+                egl.EGL_PLATFORM_DEVICE_EXT, device, None
+            )
+            if egl.eglInitialize(display, None, None) == egl.EGL_TRUE:
+                return index
+        except Exception:
+            continue
+    return None
 
 
 def inspect():
@@ -114,6 +131,7 @@ def inspect():
         "cuda": False,
         "egl": False,
     }
+    device = None
     try:
         import torch
 
@@ -124,13 +142,20 @@ def inspect():
         import mujoco
 
         checks["mujoco"] = True
+        from mujoco.egl import egl_ext
+
+        device = find_egl_device(egl_ext)
+        if device is None:
+            raise RuntimeError
+        # Check the same device the simulator will be told to use.
+        os.environ["MUJOCO_EGL_DEVICE_ID"] = str(device)
         gl = mujoco.GLContext(32, 32)
         gl.make_current()
         gl.free()
         checks["egl"] = True
     except Exception:
         pass
-    print(json.dumps({"versions": versions, "checks": checks}))
+    print(json.dumps({"versions": versions, "checks": checks, "egl_device": device}))
 
 
 def diagnose(tail):
@@ -190,6 +215,8 @@ def main():
             status = json.loads(probe.stdout.splitlines()[-1])
             checks.update(status["checks"])
             data["versions"] = status["versions"]
+            data["egl_device"] = status["egl_device"]
+            env = environment(status["egl_device"])
         else:
             checks["imports"] = False
     progress("weights")

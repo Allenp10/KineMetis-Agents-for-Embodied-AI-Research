@@ -403,3 +403,31 @@ def test_probe_never_publishes_missing_evidence(tmp_path, monkeypatch):
     assert t["state"] == "FAILED" and "report" not in t
     assert "untrusted" not in json.dumps(e.s.events())
     e.s.db.close()
+
+
+def test_runner_skips_a_blocked_graphics_device():
+    class Egl:
+        EGL_TRUE = 1
+        EGL_PLATFORM_DEVICE_EXT = 0
+        blocked = {"gpu"}
+
+        def eglQueryDevicesEXT(self):
+            return ["gpu", "software"]
+
+        def eglGetPlatformDisplayEXT(self, _, device, __):
+            return device
+
+        def eglInitialize(self, display, *_):
+            if display in self.blocked:
+                raise OSError("Permission denied")
+            return 1
+
+    egl = Egl()
+    assert runner.find_egl_device(egl) == 1
+    env = runner.environment(1)
+    assert env["MUJOCO_EGL_DEVICE_ID"] == "1"
+    # Robosuite would read this as an EGL device number and override the choice.
+    assert "CUDA_VISIBLE_DEVICES" not in env
+    assert "MUJOCO_EGL_DEVICE_ID" not in runner.environment()
+    egl.blocked = {"gpu", "software"}
+    assert runner.find_egl_device(egl) is None

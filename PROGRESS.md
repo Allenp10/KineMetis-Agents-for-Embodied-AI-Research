@@ -8,6 +8,14 @@
 
 ## Verified locally on Windows
 
+### World models M0: first live LIBERO attempt (31 December 2026)
+
+- **No episode has completed yet.** One approved SmolVLA run (LIBERO Spatial task 0, seed 42) failed after 213 seconds, at the first simulator reset and before any robot action. There is no success or failure score. The run loaded the policy and peaked at 3,091 MiB of device memory, from a 1,998 MiB baseline. That peak excludes inference.
+- Cause: WSL denies this user access to `/dev/dri/renderD128`, so the first EGL device cannot start. The readiness check tried every device and passed on the second. Robosuite reads `CUDA_VISIBLE_DEVICES=0` as an EGL device number and tried only the first. The error was reproduced without the policy.
+- Fix: the runner finds a device that starts, checks that same device and passes it to the simulator. It no longer sets `CUDA_VISIBLE_DEVICES`. A regression test covers a blocked first device.
+- Checked after the fix without loading the policy: all 11 readiness checks, a LIBERO reset, 20 idle steps and an MP4 through LeRobot's own code. Policy inference, a scored episode and its evidence check remain unverified.
+- Rendering uses the CPU (llvmpipe) at 0.25 to 0.39 seconds per step for two 360-pixel cameras. Cold imports from the Windows drive took about 200 seconds.
+
 ### P1 negotiation and compute accounting
 
 - In five simulated agent reviews, KineMetis blocked publication for a mismatched seed, a claim that contradicted the data, an unresolved dispute and an explicit escalation. It published the fifth study after the supervisor accepted the engineer’s second response.
