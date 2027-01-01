@@ -68,6 +68,43 @@ const assert = require("node:assert/strict");
       );
     }
     if (process.argv.includes("--exercise")) {
+      await button("World Models");
+      await p.getByText(/^Synthetic test data/).waitFor({ timeout: 10000 });
+      const figure = (label) =>
+        p
+          .locator("dt", { hasText: label })
+          .locator("xpath=following-sibling::dd[1]")
+          .innerText();
+      await p.getByLabel("Starting moment", { exact: true }).fill("10");
+      await p.getByLabel("Forecast length", { exact: true }).fill("5");
+      // Made-up forecasts drift by 0.4 mm a step on every axis.
+      assert.equal(await figure("Prediction error, per axis"), "2.0 mm");
+      assert.equal(await figure("Real movement"), "33.5 mm");
+      await button("Shuffled actions");
+      assert.equal(await figure("Prediction error, per axis"), "7.0 mm");
+      await button("Real actions");
+      await p
+        .getByLabel("Actions given to the model")
+        .selectOption({ label: "Hold" });
+      await p.getByText(/never carried out/).waitFor({ timeout: 3000 });
+      assert.equal(await p.getByText("Real movement").count(), 0);
+      assert.equal(await p.getByText("Real path", { exact: true }).count(), 0);
+      await p
+        .getByLabel("Actions given to the model")
+        .selectOption({ label: "Recorded" });
+      await p.getByLabel("Recording", { exact: true }).selectOption("1");
+      await button("Play");
+      await p
+        .getByRole("button", { name: "Play", exact: true })
+        .waitFor({ timeout: 6000 });
+      await p.screenshot({ path: ".test-world.png", fullPage: true });
+      await p.setViewportSize({ width: 390, height: 844 });
+      assert.equal(
+        await p.evaluate(() => document.documentElement.scrollWidth),
+        390,
+      );
+      await p.screenshot({ path: ".test-world-mobile.png", fullPage: true });
+      await p.setViewportSize({ width: 1440, height: 980 });
       await button("New task");
       await p
         .locator("textarea[name=objective]")

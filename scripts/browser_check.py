@@ -10,12 +10,17 @@ from pathlib import Path
 import uvicorn
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
+sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 
 
 async def check(directory):
+    from world_fixture import write
+
     from backend.main import create_app
 
+    forecasts = Path(directory) / "world-model"
+    write(forecasts)
+    os.environ["WORLD_MODELS_DIR"] = str(forecasts)
     for role in ("WORKER", "SUPERVISOR"):
         os.environ[role + "_PROVIDER"] = "mock"
         os.environ[role + "_MODEL"] = "offline"

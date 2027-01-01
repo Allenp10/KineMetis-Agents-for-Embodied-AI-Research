@@ -130,6 +130,7 @@ class Data:
         moves = torch.from_numpy(np.concatenate(actions)).float()
         middle, spread = moves[: self.count].mean(0), moves[: self.count].std(0)
         self.actions = ((moves - middle) / spread).cuda()
+        self.action_scaling = middle.cuda(), spread.cuda()
         self.positions = np.hstack([np.concatenate(arm), np.concatenate(bowl)])
 
 

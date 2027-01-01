@@ -231,3 +231,42 @@ def test_scored_windows_stay_inside_one_recording():
     assert inside.sum() == 13 + 15
     assert moves[inside & (owner[rows] == 1)].sum() == 0
     assert moves[rows == 12][0] and not moves[rows == 2][0]
+
+
+def test_edited_actions_change_only_what_they_claim():
+    torch = pytest.importorskip("torch")
+    from worldmodel import export
+
+    future = torch.rand(4, 25, 7) * 2 - 1
+    future[..., 6] = 1.0
+    before = torch.zeros(4, 7)
+    before[:, 6] = -1.0
+    kept = future.clone()
+    made = {k: export.change(k, future, before) for k in export.ACTIONS if k != "other"}
+    assert torch.equal(future, kept)
+    assert torch.equal(made["recorded"], future)
+    assert (made["hold"][..., :6] == 0).all() and (made["hold"][..., 6] == -1).all()
+    assert torch.equal(made["half"][..., :6], future[..., :6] * 0.5)
+    assert torch.equal(made["reverse"][..., :6], -future[..., :6])
+    assert torch.equal(made["open"][..., :6], future[..., :6])
+    assert (made["open"][..., 6] == -1).all()
+    with pytest.raises(ValueError):
+        export.change("other", future, before)
+
+
+def test_exported_positions_and_camera_projection():
+    from worldmodel import export
+
+    packed = export.pack([[0.12345, np.nan], [-1.0, 0.0]])
+    assert packed.tolist() == [[1234, export.EMPTY], [-10000, 0]]
+    with pytest.raises(ValueError):
+        export.pack([5.0])
+    # Camera one metre above the origin, looking straight down, x right and y up.
+    camera = {
+        "position": [0, 0, 1],
+        "rotation": np.eye(3).tolist(),
+        "fovy": 90,
+        "size": 200,
+    }
+    spots = export.project([[0, 0, 0], [0.5, 0, 0], [0, 0.5, 0]], camera)
+    assert np.allclose(spots, [[100, 100], [150, 100], [100, 50]])

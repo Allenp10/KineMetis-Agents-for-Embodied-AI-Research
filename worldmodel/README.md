@@ -48,8 +48,14 @@ python -m worldmodel.dynamics forecast OUTPUT_FOLDER --seed 0
 python -m worldmodel.verify OUTPUT_FOLDER --forecasts 0
 python -m worldmodel.seeds OUTPUT_FOLDER
 python -m worldmodel.verify OUTPUT_FOLDER --seeds
+python -m worldmodel.export camera DEMOS.hdf5 OUTPUT_FOLDER --bddl TASK.bddl
+python -m worldmodel.export build OUTPUT_FOLDER .local/world-models/table_center
 python -m pytest --noconftest tests/test_worldmodel.py
 ```
+
+The last two commands save what the World Models page shows, in about seven minutes. They refuse
+to run unless the results passed the recheck, and unless the new forecasts match the scored ones.
+The page reads `.local/world-models/table_center`. Set `WORLD_MODELS_DIR` to use another folder.
 
 Each rendering process needs about 2.5 GB of memory. Encoding and training pause when the GPU reaches 85 C.
 Rendering and encoding skip finished files. Training saves every 250 updates and resumes from there.

@@ -8,6 +8,20 @@
 
 ## Verified locally on Windows
 
+### World models M1, part 6: the World Models page (1 January 2027)
+
+The dashboard opens on a page that explores the saved forecasts. It runs on this computer only. Nothing was published.
+
+- **What it shows.** Any moment of the eight validation recordings, up to 25 steps ahead. The real path is solid and predictions are dashed, drawn on the real camera frame. Controls change the recording, moment, length, model, training run and actions. One setup can be pinned and compared with another.
+- **Edited actions.** Hold still, half speed, opposite direction, gripper stays open, and actions from another moment. These have no real outcome, so the page hides the real path and the error, and says so. They have not been checked in the simulator.
+- **Sliders never start a job.** `worldmodel/export.py` saved 962 starting moments for six models and six action choices, 43 MB in total. It took about seven minutes including cooling and trained only the small position readers again.
+- **Same numbers as the study.** The export refuses to finish unless its forecasts match the scored ones. The largest gap was 0.000 mm. A separate decode of the page's files reproduced every reported moving-bowl error within 0.01 mm. One 5-step window differed, because the page stores positions in tenths of a millimetre.
+- **Paths on the image** use the simulator's camera position. In all eight recordings the marks sat on the base of the bowl. This was checked by eye.
+- **Serving.** `GET /api/world-model` and its file route need the operator sign-in, serve only listed files whose SHA-256 still matches, and refuse any export not labelled validation.
+- **Not built yet.** Camera, lighting and object changes, other encoders, the static online version and the agent review.
+- **Tests.** 131 tests pass on Windows, seven of them new. 19 world model tests pass in the Linux environment. Ruff, TypeScript and the Vite build pass. The full Chrome check passes with made-up data, which the page labels as synthetic, including a narrow screen. The page was also opened on the real forecasts with no page errors or failed requests.
+- Forecast manifest SHA-256 `8295f3055acd9cd10dca0fcc9b4b8a35fe88bd94ebf357b2076f47903ff4f15e`, in `.local`, not in Git.
+
 ### World models M1, part 5: the result over three training seeds (1 January 2027)
 
 Development result on one task and eight validation demonstrations. The test split stayed sealed. The agents have not reviewed it yet.

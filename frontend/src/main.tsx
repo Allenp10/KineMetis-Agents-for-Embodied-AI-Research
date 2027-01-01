@@ -23,6 +23,7 @@ import {
   Microscope,
   Orbit,
   Archive,
+  Waypoints,
 } from "lucide-react";
 import { api, C, Obj } from "./lib";
 import { Overview, Agents, Usage } from "./Overview";
@@ -39,7 +40,9 @@ import {
 import "./theme.css";
 import { Research } from "./pages/Research";
 import { Simulation, Registry } from "./pages/Simulation";
+import { WorldModels } from "./pages/world/WorldModels";
 const menu: Record<string, any> = {
+  "World Models": Waypoints,
   Overview: LayoutDashboard,
   Agents: Bot,
   Tasks: Layers3,
@@ -57,7 +60,7 @@ const menu: Record<string, any> = {
 function App() {
   const [data, set] = useState<Obj>(),
     [events, log] = useState<Obj[]>([]),
-    [page, nav] = useState("Overview"),
+    [page, nav] = useState("World Models"),
     [panel, show] = useState(""),
     [id, select] = useState(""),
     [err, error] = useState(""),
@@ -211,9 +214,9 @@ function App() {
           </button>
           <nav>
             <small>Workspace</small>
-            {Object.keys(menu).slice(0, 5).map(button)}
+            {Object.keys(menu).slice(0, 6).map(button)}
             <small>Research</small>
-            {Object.keys(menu).slice(5, -1).map(button)}
+            {Object.keys(menu).slice(6, -1).map(button)}
           </nav>
           <div className="bottom">
             {button("Settings")}
@@ -277,7 +280,9 @@ function App() {
                 New task
               </button>
             </div>
-            {page === "Overview" ? (
+            {page === "World Models" ? (
+              <WorldModels />
+            ) : page === "Overview" ? (
               <Overview />
             ) : page === "Agents" ? (
               <Agents />

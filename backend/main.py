@@ -33,6 +33,7 @@ from . import (
     security,
     studies,
     tools,
+    world,
 )
 from .engine import Engine
 from .lifecycle import STOP
@@ -410,6 +411,24 @@ def create_app(root=None, delay=0.35):
             raise HTTPException(409, "Stale approval. Inspect the pending operation.")
         e.control(t, command, body.get("message", ""))
         return t
+
+    @app.get("/api/world-model")
+    async def world_model():
+        try:
+            export = await asyncio.to_thread(world.load)
+        except ValueError as problem:
+            raise HTTPException(409, str(problem)) from None
+        return {"ready": bool(export), "export": export}
+
+    @app.get("/api/world-model/files/{name}")
+    async def world_model_file(name: str):
+        try:
+            raw, kind = await asyncio.to_thread(world.file, name)
+        except KeyError:
+            raise HTTPException(404, "Unknown forecast file") from None
+        except ValueError as problem:
+            raise HTTPException(409, str(problem)) from None
+        return Response(raw, media_type=kind)
 
     @app.get("/api/memory")
     async def list_memory(

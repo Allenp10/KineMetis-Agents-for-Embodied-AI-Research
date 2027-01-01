@@ -7,6 +7,7 @@ Exits with an error if any recomputed number differs from the report.
 """
 
 import argparse
+import hashlib
 import json
 import math
 import random
@@ -157,6 +158,13 @@ def check_seeds(root, draws=4000):
     if decision != report["uses_actions_across_seeds"]:
         wrong.append(["decision", report["uses_actions_across_seeds"], decision])
     print(json.dumps({"mismatches": wrong, "mean_difference_mm": found}, indent=1))
+    # The result page calls a number checked only while this hash still matches.
+    checked = root / "dynamics" / "seeds-checked.json"
+    checked.unlink(missing_ok=True)
+    if not wrong:
+        source = (root / "dynamics" / "seeds.json").read_bytes()
+        digest = hashlib.sha256(source).hexdigest()
+        checked.write_text(json.dumps({"seeds_sha256": digest}))
     raise SystemExit(bool(wrong))
 
 
