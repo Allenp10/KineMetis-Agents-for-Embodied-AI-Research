@@ -1,0 +1,37 @@
+# World model research code
+
+Runs in a Linux GPU environment and never imports `backend`. The plan is in
+[WORLD_MODELS_PLAN.md](../docs/WORLD_MODELS_PLAN.md) and measured results are in
+[PROGRESS.md](../PROGRESS.md). Only the encoder and data checks exist so far. There is no
+trained world model yet.
+
+## Pinned inputs
+
+| Input | Source and revision | SHA-256 |
+|---|---|---|
+| LIBERO demonstrations, one task (Apache 2.0) | `yifengzhu-hf/LIBERO-datasets` at `f13aa24a3da8c43c7225569f28c562979fa0e35a` | `75ede0cf5fbfc925093671b55032ad80f1b1f1cf35442ec6c663460d37d3e0b3` |
+| V-JEPA 2 ViT-L weights (MIT) | `facebook/vjepa2-vitl-fpc64-256` at `b3c1679b7c34d3255ef3547f27c7b226aefab26f` | `25466aef85727d16546c6cf8c99f12fcfad9cbca8225d45f23685e2e025b786b` |
+
+The task is `pick_up_the_black_bowl_from_table_center_and_place_it_on_the_plate`.
+Packages are those of the LIBERO runner, plus `h5py` 3.16.0.
+
+## Rules learned from the data
+
+- **Time.** LIBERO saves each state before its action, but each image and arm reading after
+  it. Render images from saved states. Do not pair a stored image with the same row's action.
+- **Images.** Stored images and fresh simulator renders are both upside down. Flip them
+  vertically only. Rotating by 180 degrees also mirrors the scene.
+- **Precision.** Run the encoder in `float32`. Half precision changed patch features, and
+  `bfloat16` changed them badly.
+- **Jumping to a state.** Setting a simulator state does not reset the arm controller. Reload
+  the scene first, or the next step can be wrong by about a centimetre.
+- **Test data.** `Demos` refuses to open the test split.
+
+## Commands
+
+```bash
+python -m worldmodel.measure MODEL_FOLDER VIDEO
+python -m worldmodel.contract DEMOS.hdf5 TASK.bddl OUTPUT_FOLDER
+python -m worldmodel.replay DEMOS.hdf5 TASK.bddl --part 0 --parts 4
+python -m pytest --noconftest tests/test_worldmodel.py
+```

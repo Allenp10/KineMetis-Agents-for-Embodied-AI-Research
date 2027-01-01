@@ -8,6 +8,18 @@
 
 ## Verified locally on Windows
 
+### World models M1, part 1: data and encoder checks (31 December 2026)
+
+M1 is not complete. No world model has been trained, and there is no forecast, demo page or agent round yet. The test split (8 of 50 demonstrations) was not opened by any check.
+
+- **Inputs.** One LIBERO Spatial task (50 demonstrations, 5,882 steps) and V-JEPA 2 ViT-L, at pinned revisions with matching SHA-256 hashes. See [worldmodel/README.md](worldmodel/README.md).
+- **Timing.** LIBERO saves each state before its action, but the image and arm reading after it. Arm error against the saved states was 0.3 mm with a one-step shift and 7.4 mm without. Images also matched best one step later. Checked on three training demonstrations.
+- **Robot conventions, same three demonstrations.** 20 Hz, relative end-effector control, actions from -1 to 1, 0.05 m position scale, and +1 closes the gripper. Each position action correlated 0.91 to 0.98 with motion on its own axis. Rotation axes were not separately tested. Stored images are upside down and not mirrored.
+- **Bowl position** was recovered from saved states. The target bowl travelled 214 to 252 mm in those three demonstrations.
+- **Replay.** 41 of 42 training and validation demonstrations still succeed when their actions are replayed in MuJoCo 3.3.7. `demo_0` misses its grasp. Single steps from the true state drift 0.075 mm on average for the bowl (worst 4.35 mm) and 0.039 mm for the arm (worst 3.81 mm). The arm controller must be reset after jumping to a saved state.
+- **V-JEPA 2 on the RTX 3070 Ti Laptop.** `float32`: 44 frames per second at batch 16, peak 1,379 MiB allocated. `float16`: 112 frames per second, 707 MiB. `bfloat16` changed some patch features badly (lowest cosine 0.29 against `float32`) and `float16` slightly (0.90), so `float32` is the default. Measured on eight frames from one episode video.
+- **Tests.** The 124 existing tests and Ruff pass on Windows. The six new tests pass in the Linux environment and are skipped where numpy is missing, which includes the current Windows environment. The frontend was not changed or rebuilt.
+
 ### World models M0: first live LIBERO episode (31 December 2026)
 
 - **M0 is complete.** The second approved run finished one SmolVLA episode on LIBERO Spatial task 0 with seed 42. It succeeded: 1 of 1, which cannot establish a success rate (the evaluator's 95% interval is 20.7% to 100%). The controller accepted the evidence. Both recorded SHA-256 hashes were recomputed and matched, and the 77-frame video was inspected and shows the bowl placed on the plate. The policy was not independently replayed.
