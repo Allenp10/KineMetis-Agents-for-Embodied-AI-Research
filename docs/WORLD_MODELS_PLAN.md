@@ -2,9 +2,97 @@
 
 Written 31 December 2026, after reading this repository and checking the upstream papers, model pages and licences linked below. No model was downloaded, and no V-JEPA 2 or LIBERO run was made. Anything marked *estimate* is arithmetic, not a measurement.
 
-**How to use this file.** Part 5 is the text to paste into Codex. It points Codex back to Parts 2 to 4, which are the specification. An earlier draft, [WORLD_MODELS_CODEX_GOAL.md](WORLD_MODELS_CODEX_GOAL.md), is unchanged. Where the two disagree, follow this file. Part 6 lists the differences.
+**How to use this file.** Part 0 is the current goal, status and order of work. Parts 2 to 4 are the detailed specification. Part 5 is the original Codex goal, kept as history. An earlier draft, [WORLD_MODELS_CODEX_GOAL.md](WORLD_MODELS_CODEX_GOAL.md), is unchanged. Where the two disagree, follow this file. Part 6 lists the differences.
 
 **Design brief (your point 7).** Keep the existing multi-agent infrastructure, but change what it researches. Part 2 applies this.
+
+---
+
+## 0. Goal, status and gaps (1 January 2027)
+
+**Read this first. Where it disagrees with a later part, this part wins.** Part 5 is the original Codex goal and is now history.
+
+### The goal
+
+> **You give KineMetis one question about world models and a GPU limit in the evening. By morning it has run the studies itself and left a checked report, even if the answer is "no improvement".**
+
+A report counts as checked only if code outside the agents' control computed the scores, separate code recomputed them, and any claimed win held on data that was not used to find it.
+
+**Not part of this goal:** the online demo, the six-page navigation, closed-loop planning (M3), full tasks (M4), real robots, and agents that change scoring, data splits or the test set. The first four can come later. The last never should.
+
+### Where it stands
+
+| Research step | GridWorld | World models |
+|---|---|---|
+| Choose a question | Person | Person |
+| Design | Agents may reorder a fixed list of learning rates | Person. Settings are constants in `dynamics.py`. |
+| Train and score | Automatic | Scripts exist. Someone launches each one. |
+| Recheck | Automatic | `verify.py` covers moving-bowl errors. Someone launches it. |
+| Debate and finding | Automatic, scripted replies by default | Missing |
+| Choose the next study | Missing. The suggestion is text that nothing reads. | Missing |
+
+### Should the orchestration change?
+
+**Keep the core: one controller, one database writer, two agent roles, and code that owns the scores.** More agents would not fix what is missing. Change these five things:
+
+1. **The engineer proposes and the supervisor challenges, before any GPU time is spent.** Today the supervisor writes the hypothesis and also gives the final approval, so it reviews its own question. The challenge comes only after training.
+2. **Agent choices must drive the run.** Today the hypothesis and the engineering plan are saved as text. The runner never reads them. Agents affect a GridWorld round only by choosing which approved rate goes next, or by stopping it.
+3. **One study contract.** General tasks, GridWorld rounds, the arm study, benchmarks and the seed queue each have their own path through the controller. A new study type should supply five things: allowed settings, jobs to run, a verifier, an outcome and a report. World models use it first. GridWorld follows once it works. The others stay as they are.
+4. **A campaign above the study.** It holds the question, the limits, the list of every attempt and the stop rules. It is controller code, not a third agent.
+5. **Recovery without a person, where that is safe.** Today an interrupted run always waits for a human. A training job may resume by itself only from a saved checkpoint whose hash and settings match. Everything else keeps the current rule.
+
+### MCP server and CLI
+
+Checked on 1 January 2027 on Linux, with a live controller and scripted agents.
+
+| | Works when exercised | Used today |
+|---|---|---|
+| **CLI** | Yes. Budget, study and status commands ran, and a debated GridWorld study completed. | By hand only. Nothing in the app calls it. |
+| **MCP server** | Yes. Claude Code connected to it. The bundled client ran a study, and reusing its one-time grant was refused. | No. Nothing in the repository uses it, and the agents do not go through MCP. On the operator's computer it is not in Codex's main settings, and the main project history (28 to 31 December) has no MCP study. |
+
+Problems found:
+
+- **A study started over MCP skips the debate.** So does the CLI, unless `--negotiate` is given. The dashboard turns it on by default.
+- **Neither can start or read a world-model study,** because no such study type exists.
+- **MCP returns scores but not the report or the reasoning,** so another assistant cannot explain a finding.
+- **A stopped controller gives a vague "Request unavailable" message,** in both.
+
+The agents should stay off MCP. They run inside the controller, where permissions and budgets are checked. MCP is for outside assistants that watch or start a campaign.
+
+### The five steps, and what counts as done
+
+| Step | Done when |
+|---|---|
+| **1. A world-model study the app runs itself.** Finishes M1. | One request takes a study from proposal to saved finding with no other command. Killing the job halfway resumes it from its checkpoint. A changed file or a wrong number blocks the finding. It works from the dashboard, CLI and MCP, with the debate always on. Proved first with a small synthetic dataset, then by reproducing the existing three-seed result. |
+| **2. Real choices for the agents.** Most of M2. | Encoder, history, training length and amount of data are settings with limits that code enforces. Changing one in a proposal changes the run. DINOv2 and V-JEPA 2 are compared over three seeds with the same rules. |
+| **3. Protection against lucky results.** | Every attempt is recorded, including failures. A planted useless idea, tried many times, is not reported as a win. A win must repeat on recordings that the search never used. Only code can open the test set, once per campaign. |
+| **4. The overnight loop.** | One campaign of at least three studies runs with no input after the start, stays within its GPU and money limits, survives one forced restart and writes a report that includes what failed. |
+| **5. Agents that write model code.** | New code runs isolated, with no access to scoring, splits or test data. It must pass the leakage tests before it gets GPU time. |
+
+Each step starts only when the one before it is done.
+
+### Known gaps
+
+| Gap | Why it matters | Fix in |
+|---|---|---|
+| The world-model tests need `numpy`, so they are skipped on Windows and in GitHub checks. Lint there also leaves out `worldmodel/`. GitHub checks do not run on this branch without a pull request. | Broken research code can look fine | Step 1 |
+| `verify.py` does not recompute arm, still-bowl or feature errors | Agents may only cite checked numbers | Step 1 |
+| `contract.py` saves the robot data checks but does not pass or fail them | A new task could be trained on misread data | Step 1 |
+| Weights, features and forecasts exist only on one laptop | Losing the drive loses the evidence | Step 1 |
+| **The bowl reader is the limit.** At 10 steps the model is wrong by about 11.0 mm, and the reader is wrong by 10.0 mm even on the true future image. | Only about 1 mm is left for a better model to show. DINOv2 against V-JEPA 2 could look like a tie, or measure the reader instead. | Before the step 2 comparison |
+| Eight validation recordings of one task | Enough for the large effect found so far, too few for many small ones | Step 3 |
+| Scripted agents cannot think of anything | The loop would run, but not do research | Step 4 |
+| The laptop overheats. Six models took about 2 hours 40 minutes. | Roughly three studies of that size in a night | Step 4 limits |
+| An agent model and training cannot share the 8 GB GPU | They must take turns, or the agents use a hosted model | Step 4 |
+
+### Decisions for you
+
+| Decision | Recommendation | Needed by |
+|---|---|---|
+| How to get around the reader limit | Make 25 steps the main measure for the encoder comparison and try a better reader, both fixed before any DINOv2 score exists | Step 2 |
+| Download DINOv2 (1.2 GB) and more LIBERO tasks (about 0.6 GB each) | Yes, at least two more tasks, one kept only for confirming wins | Steps 2 and 3 |
+| Approve each GPU run, or each campaign | Each campaign, with a fixed limit. Until you decide, every GPU run still needs your approval. | Step 4 |
+| Hosted or local model for the agents | Test both on one finished study with a planted error, then choose | Step 4 |
 
 ---
 
