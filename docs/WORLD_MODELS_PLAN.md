@@ -1,6 +1,6 @@
 # KineMetis world models pivot: review, plan and Codex goal
 
-Written 31 December 2026, after reading this repository and checking the upstream papers, model pages and licences linked below. No model was downloaded, and no V-JEPA 2 or LIBERO run was made. Anything marked *estimate* is arithmetic, not a measurement.
+Parts 1 to 6 were written on 31 December 2026, after reading this repository and checking the upstream papers, model pages and licences linked below. No model had been downloaded and no V-JEPA 2 or LIBERO run had been made, so what they say about the state of the project is out of date. [PROGRESS.md](../PROGRESS.md) records what has happened since. Anything marked *estimate* is arithmetic, not a measurement.
 
 **How to use this file.** Part 0 is the current goal, status and order of work. Parts 2 to 4 are the detailed specification. Part 5 is the original Codex goal, kept as history. An earlier draft, [WORLD_MODELS_CODEX_GOAL.md](WORLD_MODELS_CODEX_GOAL.md), is unchanged. Where the two disagree, follow this file. Part 6 lists the differences.
 
@@ -27,9 +27,9 @@ A report counts as checked only if code outside the agents' control computed the
 | Choose a question | Person | Person |
 | Design | Agents may reorder a fixed list of learning rates | Person. Settings are constants in `dynamics.py`. |
 | Train and score | Automatic | Scripts exist. Someone launches each one. |
-| Recheck | Automatic | `verify.py` covers moving-bowl errors. Someone launches it. |
-| Debate and finding | Automatic, scripted replies by default | Missing |
-| Choose the next study | Missing. The suggestion is text that nothing reads. | Missing |
+| Recheck | Automatic | Automatic in a review: the app recomputes the moving-bowl errors and the decision from the saved forecasts. Someone still launches `verify.py`, which checks the original scores. |
+| Debate and finding | Automatic, scripted replies by default | One click on the World Models page reviews a saved result, always with the debate. Scripted replies only. Training does not lead into it. |
+| Choose the next study | Missing. The suggestion is text that nothing reads. | Missing. The suggestion is text that nothing reads. |
 
 ### Should the orchestration change?
 
@@ -37,7 +37,7 @@ A report counts as checked only if code outside the agents' control computed the
 
 1. **The engineer proposes and the supervisor challenges, before any GPU time is spent.** Today the supervisor writes the hypothesis and also gives the final approval, so it reviews its own question. The challenge comes only after training.
 2. **Agent choices must drive the run.** Today the hypothesis and the engineering plan are saved as text. The runner never reads them. Agents affect a GridWorld round only by choosing which approved rate goes next, or by stopping it.
-3. **One study contract.** General tasks, GridWorld rounds, the arm study, benchmarks and the seed queue each have their own path through the controller. A new study type should supply five things: allowed settings, jobs to run, a verifier, an outcome and a report. World models use it first. GridWorld follows once it works. The others stay as they are.
+3. **One study contract.** General tasks, GridWorld rounds, the world-model review, the arm study, benchmarks and the seed queue each have their own path through the controller. A new study type should supply five things: allowed settings, jobs to run, a verifier, an outcome and a report. World models use it first. GridWorld follows once it works. The others stay as they are.
 4. **A campaign above the study.** It holds the question, the limits, the list of every attempt and the stop rules. It is controller code, not a third agent.
 5. **Recovery without a person, where that is safe.** Today an interrupted run always waits for a human. A training job may resume by itself only from a saved checkpoint whose hash and settings match. Everything else keeps the current rule.
 
@@ -53,7 +53,7 @@ Checked on 1 January 2027 on Linux, with a live controller and scripted agents.
 Problems found:
 
 - **A study started over MCP skips the debate.** So does the CLI, unless `--negotiate` is given. The dashboard turns it on by default.
-- **Neither can start or read a world-model study,** because no such study type exists.
+- **Neither can start a world-model review.** That takes the dashboard. Both can read a finished one, but only its average lead, the spread between training runs and whether the debate was accepted. Nothing can run a whole world-model study yet.
 - **MCP returns scores but not the report or the reasoning,** so another assistant cannot explain a finding.
 - **A stopped controller gives a vague "Request unavailable" message,** in both.
 
@@ -75,8 +75,8 @@ Each step starts only when the one before it is done.
 
 | Gap | Why it matters | Fix in |
 |---|---|---|
-| The world-model tests need `numpy`, so they are skipped on Windows and in GitHub checks. Lint there also leaves out `worldmodel/`. GitHub checks do not run on this branch without a pull request. | Broken research code can look fine | Step 1 |
-| `verify.py` does not recompute arm, still-bowl or feature errors | Agents may only cite checked numbers | Step 1 |
+| The world-model tests need `numpy`, so they are skipped on Windows and in GitHub checks. Lint there also leaves out `worldmodel/`. GitHub checks now run on this work because it is on `main`, but they still miss both. | Broken research code can look fine | Step 1 |
+| Neither `verify.py` nor the app's own recheck recomputes arm, still-bowl or feature errors | Agents may only cite checked numbers | Step 1 |
 | `contract.py` saves the robot data checks but does not pass or fail them | A new task could be trained on misread data | Step 1 |
 | Weights, features and forecasts exist only on one laptop | Losing the drive loses the evidence | Step 1 |
 | **The bowl reader is the limit.** At 10 steps the model is wrong by about 11.0 mm, and the reader is wrong by 10.0 mm even on the true future image. | Only about 1 mm is left for a better model to show. DINOv2 against V-JEPA 2 could look like a tie, or measure the reader instead. | Before the step 2 comparison |
@@ -150,7 +150,7 @@ Training the encoder is out of scope here. So is the official V-JEPA 2-AC model,
 - **Most of the work is uncommitted.** 43 modified files and 69 new ones exist only in the working folder, including the whole Simulation Lab. Commit before any redesign.
 - **The app is broad but scientifically thin.** It has 13 sidebar pages, negotiation, review panels, budgets and an MCP server. Most of that supports experiments on a 6×6 GridWorld or a two-link arm.
 - **Supervisor approval is not verification.** In your own pilot, both review procedures approved a factor-of-ten unit error. Keep the supervisor, but have code recompute the numbers before it reviews them.
-- **New experiment types are hard to add.** Job types are fixed strings checked in several places ([benchmarks.py:36](../backend/benchmarks.py:36), [engine.py:141](../backend/engine.py:141), [evidence.py:53](../backend/evidence.py:53)). The model registry accepts only GridWorld and CartPole ([registry.py:11](../backend/registry.py:11)) and refuses files over 32 MB ([registry.py:69](../backend/registry.py:69)).
+- **New experiment types are hard to add.** Job types are fixed strings checked in several places ([benchmarks.py:36](../backend/benchmarks.py#L36), [engine.py:142](../backend/engine.py#L142), [evidence.py:62](../backend/evidence.py#L62)). The model registry accepts only GridWorld and CartPole ([registry.py:11](../backend/registry.py#L11)) and refuses files over 32 MB ([registry.py:69](../backend/registry.py#L69)).
 - **Live state won't scale to rollouts.** `/api/state` returns every task and experiment, and the browser can refetch it every 400 ms. Trajectories need their own endpoints.
 
 ---

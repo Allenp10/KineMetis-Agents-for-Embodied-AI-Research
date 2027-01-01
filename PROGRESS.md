@@ -21,7 +21,7 @@ The engineer and supervisor reviewed the three-seed result. The verdict appears 
 - **Cost.** About one second, no GPU, no model calls and no spending.
 - **Proposed next.** Carry out the edited actions in the simulator and compare each outcome with the prediction, before any planning. Nothing starts without the operator.
 - **Tests.** 142 tests pass on Windows, 11 of them new. 19 world model tests pass in the Linux environment. Ruff, TypeScript, the Vite build and the full Chrome check pass. The Chrome check uses made-up data.
-- **Still open in M1.** The static online version. Live models have not taken part in this review.
+- **Still open in M1.** A world-model study that the app runs itself, from proposal to finding. That is step 1 in Part 0 of [the plan](docs/WORLD_MODELS_PLAN.md), which also moves the online version out of the current goal. Live models have not taken part in this review.
 
 ### Orchestration, CLI and MCP check (1 January 2027)
 
