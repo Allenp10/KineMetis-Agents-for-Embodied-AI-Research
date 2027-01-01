@@ -15,7 +15,7 @@ Nothing in the app was changed. The goal, done criteria and gaps are in Part 0 o
 - **CLI.** On Linux against a live controller with scripted agents, the budget, MCP and research commands worked. A debated GridWorld study ran from start to finish.
 - **MCP.** Claude Code registered the server and connected, which was unverified before. It did not call a tool. The bundled client ran one study with a one-time grant, and a second use was refused.
 - **Found.** A study started over MCP has no debate. Neither path can start a world-model study. The error for a stopped controller is vague.
-- **Not checked.** Whether an assistant on the operator's Windows computer has the server registered.
+- **On the operator's computer.** Codex's `config.toml` does not mention the server. The main project database, covering 28 to 31 December, has no MCP study and no used grant. Read-only MCP calls leave no record, so they cannot be ruled out. Other assistants' settings were not checked.
 - **Tests.** The 8 budget, CLI and MCP tests pass. The full suite was not run, because only documents changed.
 
 ### World models M1, part 6: the World Models page (1 January 2027)

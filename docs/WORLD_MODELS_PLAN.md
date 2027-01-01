@@ -48,7 +48,7 @@ Checked on 1 January 2027 on Linux, with a live controller and scripted agents.
 | | Works when exercised | Used today |
 |---|---|---|
 | **CLI** | Yes. Budget, study and status commands ran, and a debated GridWorld study completed. | By hand only. Nothing in the app calls it. |
-| **MCP server** | Yes. Claude Code connected to it. The bundled client ran a study, and reusing its one-time grant was refused. | Nothing in the repository uses it. The agents do not go through MCP. Whether it is registered on the operator's computer has not been checked. |
+| **MCP server** | Yes. Claude Code connected to it. The bundled client ran a study, and reusing its one-time grant was refused. | No. Nothing in the repository uses it, and the agents do not go through MCP. On the operator's computer it is not in Codex's main settings, and the main project history (28 to 31 December) has no MCP study. |
 
 Problems found:
 
