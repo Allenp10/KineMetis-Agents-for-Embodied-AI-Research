@@ -46,18 +46,16 @@ def resampled(first, second, draws=4000):
     return [round(gaps[int(draws * q)], 2) for q in (0.025, 0.975)]
 
 
-def check_forecasts(root, seed):
-    """Recompute bowl errors over moving windows for every forecast and baseline."""
+def tally_forecasts(root, seed):
+    """Squared bowl error and count over moving windows, by horizon, forecast and demo."""
     demos = json.loads((root / "manifest.json").read_text())["demos"]
-    report = json.loads((root / "dynamics" / f"forecasts-{seed}.json").read_text())
     saved = np.load(root / "dynamics" / f"forecasts-{seed}.npz")
     order = [
         n for s in ("train", "validation") for n in demos if demos[n]["split"] == s
     ]
     where = {int(row): i for i, row in enumerate(saved["rows"])}
     ways = ("real", "shuffled", "real_wrong_actions")
-    wrong, intervals, start = [], {}, 0
-    tally = {h: {} for h in HORIZONS}
+    start, tally = 0, {h: {} for h in HORIZONS}
     for name in order:
         with np.load(root / "frames" / f"{name}.npz") as frames:
             path = frames["bowl"]
@@ -79,7 +77,14 @@ def check_forecasts(root, seed):
                         )
                         cell[1] += 3
         start += len(path)
-    for h, rows in tally.items():
+    return tally
+
+
+def check_forecasts(root, seed):
+    """Recompute bowl errors over moving windows for every forecast and baseline."""
+    report = json.loads((root / "dynamics" / f"forecasts-{seed}.json").read_text())
+    wrong, intervals = [], {}
+    for h, rows in tally_forecasts(root, seed).items():
         block = report["horizons"][str(h)]
         count = sum(c for _, c in rows["real"].values()) // 3
         if count != block["moving_windows"]:
@@ -100,14 +105,72 @@ def check_forecasts(root, seed):
     raise SystemExit(bool(wrong))
 
 
+def check_seeds(root, draws=4000):
+    """Recompute the three-seed moving-bowl differences, interval and decision."""
+    report = json.loads((root / "dynamics" / "seeds.json").read_text())
+    runs = [tally_forecasts(root, seed) for seed in report["seeds"]]
+    wrong, found = [], {}
+    for h in HORIZONS:
+        block = report["horizons"][str(h)]["bowl_moving"]
+        pairs = [
+            (list(run[h]["real"].values()), list(run[h]["shuffled"].values()))
+            for run in runs
+        ]
+
+        def gap(pick, pairs=pairs):
+            errors = [
+                [
+                    1000
+                    * math.sqrt(
+                        sum(arm[i][0] for i in pick) / sum(arm[i][1] for i in pick)
+                    )
+                    for arm in pair
+                ]
+                for pair in pairs
+            ]
+            return errors, [real - other for real, other in errors]
+
+        everyone = range(len(pairs[0][0]))
+        errors, differences = gap(everyone)
+        for label, claimed, values in (
+            ("real_mm", block["real_mm"], [e[0] for e in errors]),
+            ("shuffled_mm", block["shuffled_mm"], [e[1] for e in errors]),
+            ("difference_mm", block["difference_mm"], differences),
+        ):
+            for seed, a, b in zip(report["seeds"], claimed, values, strict=True):
+                if not abs(a - b) <= 0.0051:
+                    wrong.append([h, label, seed, a, round(b, 3)])
+        rng = random.Random(7)
+        means = sorted(
+            math.fsum(gap(rng.choices(everyone, k=len(everyone)))[1]) / len(runs)
+            for _ in range(draws)
+        )
+        ours = [round(means[int(draws * q)], 2) for q in (0.025, 0.975)]
+        theirs = block["interval_over_demonstrations"]
+        # Different random draws, so the ends agree only approximately.
+        room = 0.1 * (theirs[1] - theirs[0])
+        if any(abs(a - b) > room for a, b in zip(ours, theirs, strict=True)):
+            wrong.append([h, "interval", theirs, ours])
+        found[str(h)] = {"recomputed": ours, "reported": theirs}
+        if h == 10:
+            decision = all(d < 0 for d in differences) and ours[1] < 0
+    if decision != report["uses_actions_across_seeds"]:
+        wrong.append(["decision", report["uses_actions_across_seeds"], decision])
+    print(json.dumps({"mismatches": wrong, "mean_difference_mm": found}, indent=1))
+    raise SystemExit(bool(wrong))
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("folder")
     parser.add_argument("--forecasts", type=int, metavar="SEED")
+    parser.add_argument("--seeds", action="store_true")
     args = parser.parse_args()
     root = Path(args.folder)
     if args.forecasts is not None:
         check_forecasts(root, args.forecasts)
+    if args.seeds:
+        check_seeds(root)
     demos = json.loads((root / "manifest.json").read_text())["demos"]
     report = json.loads((root / "grid.json").read_text())
     saved = np.load(root / "grid_predictions.npz")

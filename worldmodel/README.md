@@ -46,6 +46,8 @@ python -m worldmodel.dynamics train OUTPUT_FOLDER --arm real
 python -m worldmodel.dynamics train OUTPUT_FOLDER --arm shuffled
 python -m worldmodel.dynamics forecast OUTPUT_FOLDER
 python -m worldmodel.verify OUTPUT_FOLDER --forecasts 0
+python -m worldmodel.seeds OUTPUT_FOLDER
+python -m worldmodel.verify OUTPUT_FOLDER --seeds
 python -m pytest --noconftest tests/test_worldmodel.py
 ```
 

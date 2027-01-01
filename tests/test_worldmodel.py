@@ -196,3 +196,38 @@ def test_both_arms_draw_the_same_windows():
     assert torch.equal(first[0], second[0]) and torch.equal(first[1], second[1])
     assert not torch.equal(first[0], first[1])
     assert not torch.equal(first[0], dynamics.batch_rows(rows, 0, 6)[0])
+
+
+def test_three_seed_rule_needs_every_seed_and_a_clear_interval():
+    from worldmodel import seeds
+
+    rng = np.random.default_rng(0)
+    demos = np.repeat(np.arange(8), 40)
+    base = rng.uniform(0.9, 1.1, (3, len(demos))) * 3e-4
+    better = seeds.combine(base * 0.5, base, demos)
+    assert seeds.holds(better)
+    assert np.allclose(
+        better["real_mm"], np.array(better["shuffled_mm"]) * 0.5**0.5, 0.01
+    )
+    assert not seeds.holds(seeds.combine(base, base * 0.5, demos))
+    # A large average lead does not hide one seed that lost.
+    mixed = base * np.array([0.2, 0.2, 1.1])[:, None]
+    result = seeds.combine(mixed, base, demos)
+    assert result["mean_difference_mm"] < 0 and not seeds.holds(result)
+    # A lead that comes from one demonstration is not a clear interval.
+    lucky = base * np.where(demos == 0, 0.2, 1.01)
+    assert not seeds.holds(seeds.combine(lucky, base, demos))
+
+
+def test_scored_windows_stay_inside_one_recording():
+    from worldmodel import seeds
+
+    owner = np.repeat([0, 1], 20)
+    positions = np.zeros((40, 6))
+    positions[10:20, 3] = np.arange(10) * 0.01
+    inside, moves, target = seeds.chosen_windows(owner, positions, np.arange(2, 40), 5)
+    rows = np.arange(2, 40)
+    assert (owner[target[inside]] == owner[rows[inside]]).all()
+    assert inside.sum() == 13 + 15
+    assert moves[inside & (owner[rows] == 1)].sum() == 0
+    assert moves[rows == 12][0] and not moves[rows == 2][0]
