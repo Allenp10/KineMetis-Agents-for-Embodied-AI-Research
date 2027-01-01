@@ -129,13 +129,19 @@ export function useExport() {
   const [state, set] = useState<{
     loading: boolean;
     data?: Export;
+    sha?: string;
     problem?: string;
   }>({ loading: true });
   useEffect(() => {
     let current = true;
     api("world-model")
       .then((d: Obj) => {
-        if (current) set({ loading: false, data: d.export || undefined });
+        if (current)
+          set({
+            loading: false,
+            data: d.export || undefined,
+            sha: d.sha256 || undefined,
+          });
       })
       .catch((e: Error) => {
         if (current)

@@ -34,6 +34,7 @@ from . import (
     studies,
     tools,
     world,
+    world_review,
 )
 from .engine import Engine
 from .lifecycle import STOP
@@ -415,10 +416,17 @@ def create_app(root=None, delay=0.35):
     @app.get("/api/world-model")
     async def world_model():
         try:
-            export = await asyncio.to_thread(world.load)
+            export, sha = await asyncio.to_thread(world.read)
         except ValueError as problem:
             raise HTTPException(409, str(problem)) from None
-        return {"ready": bool(export), "export": export}
+        return {"ready": bool(export), "export": export, "sha256": sha}
+
+    @app.post("/api/world-model/review")
+    async def review_world_model():
+        try:
+            return world_review.create(e)
+        except ValueError as problem:
+            raise HTTPException(409, str(problem)) from None
 
     @app.get("/api/world-model/files/{name}")
     async def world_model_file(name: str):

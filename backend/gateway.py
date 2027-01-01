@@ -21,7 +21,7 @@ def summary(t):
     row = {k: t[k] for k in ("id", "state", "tokens", "cost", "created")}
     b = t.get("benchmark", {})
     row["protocol"] = b.get("config", {}).get("mode") or (
-        "grid" if t.get("research") else "task"
+        t["research"].get("study", "grid") if t.get("research") else "task"
     )
     if t["state"] == "COMPLETED":
         if row["protocol"] == "reach_study":
@@ -37,7 +37,9 @@ def summary(t):
             row["negotiation"] = t["research"].get("negotiation", {}).get("status")
             v = t["research"]["verified"]
             row["result"] = {
-                k: v[k] for k in ("baseline", "candidate", "delta", "deviation")
+                k: v[k]
+                for k in ("baseline", "candidate", "delta", "deviation")
+                if k in v
             }
     return row
 

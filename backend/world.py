@@ -94,23 +94,26 @@ def folder():
     )
 
 
-def load():
-    """The saved forecasts, or None if none exist. Raises ValueError if they are damaged."""
+def read():
+    """The saved forecasts and their hash, or None twice if none exist.
+
+    Raises ValueError if they are damaged.
+    """
     try:
         raw = (folder() / "manifest.json").read_bytes()
     except FileNotFoundError:
-        return None
+        return None, None
     except OSError:
         raise ValueError("Saved forecasts cannot be read.") from None
     try:
-        return Export.model_validate_json(raw)
+        return Export.model_validate_json(raw), hashlib.sha256(raw).hexdigest()
     except ValidationError:
         raise ValueError("Saved forecasts are damaged.") from None
 
 
 def file(name):
     """Contents and media type of one listed file, after checking its hash."""
-    export = load()
+    export, _ = read()
     listed = {
         f.name: f
         for r in (export.recordings if export else [])

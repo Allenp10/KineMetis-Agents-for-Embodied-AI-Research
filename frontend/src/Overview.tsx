@@ -403,7 +403,8 @@ export function Overview() {
               Research Center
             </h2>
             <p style={{ marginBottom: 0 }}>
-              {tasks.find((t: Obj) => t.research)?.objective ||
+              {tasks.find((t: Obj) => t.research && !t.research.study)
+                ?.objective ||
                 "Run a complete paired experiment locally, from hypothesis to verified report."}
             </p>
           </div>

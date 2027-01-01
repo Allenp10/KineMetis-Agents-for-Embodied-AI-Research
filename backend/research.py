@@ -110,6 +110,7 @@ def create(e, spec):
     if spec.parent and (
         parent.get("state") != "COMPLETED"
         or not parent.get("research", {}).get("verified")
+        or parent["research"].get("study")
     ):
         raise ValueError("No completed parent")
     if spec.configured:
@@ -217,7 +218,8 @@ def offline(t, kind, evidence):
     )
 
 
-async def message(e, t, kind, role):
+async def message(e, t, kind, role, script=None):
+    script = script or offline
     r = t["research"]
     data = {
         k: r[k]
@@ -246,9 +248,9 @@ async def message(e, t, kind, role):
     t.update(active=True, call=uid())
     e.s.log(t, role, "request", kind.__name__, specialty=kind.__name__)
     if r["config"]["configured"]:
-        reply = await remote.generate(e, t, role, kind, data, offline)
+        reply = await remote.generate(e, t, role, kind, data, script)
     else:
-        reply = offline(t, kind, data)
+        reply = script(t, kind, data)
         e.s.log(
             t,
             role,

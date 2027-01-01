@@ -7,7 +7,7 @@ import {
   Route,
 } from "lucide-react";
 import { useApp, Obj, Status, link, json, running } from "../lib";
-import { Numeric, DownloadText } from "./controls";
+import { Numeric, DownloadText, ExportStudy } from "./controls";
 
 const stages = [
   "Plan",
@@ -236,7 +236,9 @@ export function Research() {
   const [key, select] = useState(id),
     [configured, useModels] = useState(false),
     [busy, setBusy] = useState(false);
-  const rounds: Obj[] = tasks.filter((x: Obj) => x.research);
+  const rounds: Obj[] = tasks.filter(
+    (x: Obj) => x.research && !x.research.study,
+  );
   const t = rounds.find((x) => x.id === key) || rounds[0],
     r = t?.research,
     v = r?.verified;
@@ -656,29 +658,7 @@ export function Research() {
                   filename={"round-" + t.id + ".md"}
                 />
               )}
-              {t.state === "COMPLETED" && t.report && (
-                <button
-                  onClick={async () => {
-                    try {
-                      const response = await fetch(
-                        "/api/research/" + encodeURIComponent(t.id) + "/bundle",
-                      );
-                      if (!response.ok) throw Error();
-                      const a = document.createElement("a");
-                      a.href = URL.createObjectURL(await response.blob());
-                      a.download = "research-" + t.id + ".zip";
-                      a.click();
-                      setTimeout(() => URL.revokeObjectURL(a.href), 2000);
-                    } catch {
-                      error(
-                        "Could not export the study. Check the connection and original checkpoints.",
-                      );
-                    }
-                  }}
-                >
-                  Verify & export ZIP
-                </button>
-              )}
+              {t.state === "COMPLETED" && t.report && <ExportStudy id={t.id} />}
               {v && (
                 <a
                   download={"evidence-" + t.id + ".json"}

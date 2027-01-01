@@ -1290,3 +1290,22 @@ article summary {
 .world-list li {
   margin: 6px 0;
 }
+.world-exchange {
+  display: grid;
+  gap: 10px;
+  margin: 14px 0;
+  padding: 0;
+  list-style: none;
+}
+.world-exchange li {
+  border-left: 2px solid var(--line);
+  padding-left: 14px;
+}
+.world-exchange strong em {
+  color: var(--muted);
+  font-weight: 400;
+}
+.world-exchange p {
+  max-width: 78ch;
+  margin: 4px 0 0;
+}

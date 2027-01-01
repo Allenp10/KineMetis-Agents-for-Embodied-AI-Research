@@ -15,6 +15,7 @@ from . import (
     research,
     scheduler,
     tools,
+    world_review,
 )
 from .lifecycle import DONE, STOP
 from .messages import Action, Plan, Review
@@ -155,6 +156,8 @@ class Engine:
                 await arm_study.tick(self, t)
             elif t.get("benchmark"):
                 await benchmarks.tick(self, t)
+            elif t.get("research", {}).get("study") == world_review.STUDY:
+                await world_review.tick(self, t)
             elif t.get("research"):
                 await research.tick(self, t)
             elif st == "CREATED":

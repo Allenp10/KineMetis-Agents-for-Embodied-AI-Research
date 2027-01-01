@@ -340,8 +340,14 @@ export function Details() {
       )}
       <div className="actions">
         {t.research && (
-          <button onClick={() => go("Research Center", t.id)}>
-            View research round
+          <button
+            onClick={() =>
+              t.research.study
+                ? go("World Models")
+                : go("Research Center", t.id)
+            }
+          >
+            {t.research.study ? "View review" : "View research round"}
           </button>
         )}
         {t.research && running(t) && (

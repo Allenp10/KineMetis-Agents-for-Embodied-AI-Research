@@ -5,13 +5,22 @@ import json
 import re
 from zipfile import ZIP_DEFLATED, ZipFile
 
-from . import arm_study, benchmarks, negotiation, tools, verification
+from . import (
+    arm_study,
+    benchmarks,
+    negotiation,
+    tools,
+    verification,
+    world_review,
+)
 
 
 def bundle(e, t):
     r = t.get("research")
     if not r or t["state"] != "COMPLETED" or r.get("phase") != "Complete":
         raise ValueError("No completed study")
+    if r.get("study") == world_review.STUDY:
+        return archive_bytes(world_review.bundle_files(e, t))
     verification.verify_history(e, t)
     negotiation.verify(e, t)
     if verification.verify(e, t) != r["verified"]:

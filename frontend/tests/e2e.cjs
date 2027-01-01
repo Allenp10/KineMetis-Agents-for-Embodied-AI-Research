@@ -97,6 +97,17 @@ const assert = require("node:assert/strict");
       await p
         .getByRole("button", { name: "Play", exact: true })
         .waitFor({ timeout: 6000 });
+      await p.getByText(/^Not reviewed yet/).waitFor({ timeout: 3000 });
+      await button("Start review");
+      await p
+        .getByText("Claim accepted, with limits")
+        .waitFor({ timeout: 15000 });
+      await p
+        .getByText(/leads of 10\.0, 10\.0, 10\.0 mm/)
+        .waitFor({ timeout: 3000 });
+      await p
+        .getByText(/^The agent review used scripted agents/)
+        .waitFor({ timeout: 3000 });
       await p.screenshot({ path: ".test-world.png", fullPage: true });
       await p.setViewportSize({ width: 390, height: 844 });
       assert.equal(

@@ -38,7 +38,9 @@ def truth(t):
     return [t * 50, 0, 1000, moved, 400, 200 + moved // 2]
 
 
-def write(folder):
+def write(folder, real=(4, 4, 4), shuffled=(14, 14, 14)):
+    """Each forecast drifts from the truth by its rate per step, so errors are known exactly."""
+    rates = {"real": real, "shuffled": shuffled}
     folder.mkdir(parents=True, exist_ok=True)
     starts = STEPS - HISTORY
     recordings = []
@@ -62,7 +64,7 @@ def write(folder):
                             end = truth(now + step)
                             if action in ("hold", "open"):
                                 end = truth(now)
-                            off = step * (4 if model == "real" else 14) + seed
+                            off = step * rates[model][seed] + seed
                             values += [v + off for v in end]
         maps = bytes(
             (i * 7 + i // 192) % 256
@@ -94,6 +96,23 @@ def write(folder):
                 **listed,
             }
         )
+
+    def scored(h):
+        error = {m: [(h * rates[m][s] + s) / 10 for s in SEEDS] for m in MODELS}
+        lead = sum(error["shuffled"]) / 3 - sum(error["real"]) / 3
+        ends = [s + h for s in range(HISTORY - 1, HISTORY - 1 + starts)]
+        return {
+            # The bowl moves at least 6 mm in every step after step 8.
+            "windows": 2 * sum(8 < end < STEPS for end in ends),
+            "real_mm": error["real"],
+            "shuffled_mm": error["shuffled"],
+            "mean_difference_mm": -lead,
+            # Both recordings are the same, so resampling them changes nothing.
+            "interval_over_demonstrations": [-lead, -lead],
+            "stays_still_mm": [h * 3.0] * 3,
+            "reader_on_true_future_mm": [0.3] * 3,
+        }
+
     tilt = math.radians(30)
     manifest = {
         "format": 1,
@@ -121,19 +140,8 @@ def write(folder):
         },
         "training_recordings": 5,
         "recordings": recordings,
-        "results": {
-            str(h): {
-                "windows": 20,
-                "real_mm": [h * 0.4] * 3,
-                "shuffled_mm": [h * 1.4] * 3,
-                "mean_difference_mm": -float(h),
-                "interval_over_demonstrations": [-1.2 * h, -0.8 * h],
-                "stays_still_mm": [h * 3.0] * 3,
-                "reader_on_true_future_mm": [0.3] * 3,
-            }
-            for h in (1, 5, 10)
-        },
-        "uses_actions": True,
+        "results": {str(h): scored(h) for h in (1, 5, 10)},
+        "uses_actions": all(a < b for a, b in zip(real, shuffled, strict=True)),
         "recomputed": False,
         "largest_gap_to_scored_mm": 0,
         "hashes": {"results": "0" * 64},

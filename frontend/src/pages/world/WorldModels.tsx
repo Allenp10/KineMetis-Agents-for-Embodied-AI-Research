@@ -29,6 +29,7 @@ import {
   useExport,
   useForecasts,
 } from "./data";
+import { AgentReview, covers, useReviews } from "./AgentReview";
 import { Key, Series, StepChart } from "./StepChart";
 import { PatchMap, Path, Viewer } from "./Viewer";
 
@@ -166,7 +167,8 @@ function Results({ data }: { data: Export }) {
   );
 }
 
-function Evidence({ data }: { data: Export }) {
+function Evidence({ data, sha }: { data: Export; sha: string }) {
+  const reviewed = covers(useReviews()[0], sha);
   return (
     <section className="pad">
       <h2>
@@ -185,7 +187,11 @@ function Evidence({ data }: { data: Export }) {
           Camera, lighting and object changes are not available yet. Neither are
           other encoders.
         </li>
-        <li>The engineer and supervisor agents have not reviewed this yet.</li>
+        <li>
+          {reviewed
+            ? "The agent review used scripted agents. No independent AI model or person has judged this result."
+            : "The engineer and supervisor agents have not reviewed this yet."}
+        </li>
       </ul>
       <details>
         <summary>Evidence and file hashes</summary>
@@ -628,7 +634,7 @@ function Lab({ data }: { data: Export }) {
 }
 
 export function WorldModels() {
-  const { loading, data, problem } = useExport();
+  const { loading, data, sha = "", problem } = useExport();
   if (loading) return <Empty>Looking for saved forecasts…</Empty>;
   if (problem)
     return (
@@ -663,7 +669,8 @@ export function WorldModels() {
       </p>
       <Lab data={data} />
       <Results data={data} />
-      <Evidence data={data} />
+      <AgentReview sha={sha} />
+      <Evidence data={data} sha={sha} />
     </div>
   );
 }

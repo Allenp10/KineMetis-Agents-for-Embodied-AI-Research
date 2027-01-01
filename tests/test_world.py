@@ -17,7 +17,11 @@ def saved(tmp_path, monkeypatch):
 
 def test_page_reports_when_nothing_is_saved(saved):
     _, client = saved
-    assert client.get("/api/world-model").json() == {"ready": False, "export": None}
+    assert client.get("/api/world-model").json() == {
+        "ready": False,
+        "export": None,
+        "sha256": None,
+    }
     assert client.get("/api/world-model/files/demo_1.png").status_code == 404
 
 

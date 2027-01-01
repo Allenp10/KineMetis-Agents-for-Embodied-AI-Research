@@ -1,4 +1,5 @@
 import { Download } from "lucide-react";
+import { useApp } from "../lib";
 export const fields = (f: FormData) => Object.fromEntries(f.entries());
 export function Numeric({
   label,
@@ -49,6 +50,34 @@ export function DownloadText({
     >
       <Download size={15} />
       Export
+    </button>
+  );
+}
+/** Repeats every check on the server, then saves the evidence. */
+export function ExportStudy({ id }: { id: string }) {
+  const { error } = useApp();
+  return (
+    <button
+      onClick={async () => {
+        try {
+          const response = await fetch(
+            "/api/research/" + encodeURIComponent(id) + "/bundle",
+          );
+          if (!response.ok) throw Error();
+          const a = document.createElement("a");
+          a.href = URL.createObjectURL(await response.blob());
+          a.download = "research-" + id + ".zip";
+          a.click();
+          setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+        } catch {
+          error(
+            "Could not export the study. Check the connection and the original evidence files.",
+          );
+        }
+      }}
+    >
+      <Download size={15} />
+      Verify & export ZIP
     </button>
   );
 }

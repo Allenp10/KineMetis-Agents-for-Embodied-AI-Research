@@ -57,6 +57,10 @@ The last two commands save what the World Models page shows, in about seven minu
 to run unless the results passed the recheck, and unless the new forecasts match the scored ones.
 The page reads `.local/world-models/table_center`. Set `WORLD_MODELS_DIR` to use another folder.
 
+**Start review** on that page runs the agent review in `backend/world_review.py`. The controller
+recomputes the moving-bowl errors and the decision from the saved paths without using any code from
+this folder, then the engineer and supervisor debate the result. Both are scripted for now.
+
 Each rendering process needs about 2.5 GB of memory. Encoding and training pause when the GPU reaches 85 C.
 Rendering and encoding skip finished files. Training saves every 250 updates and resumes from there.
 Each model took 20 to 35 minutes on an 8 GB RTX 3070 Ti Laptop, mostly cooling time.

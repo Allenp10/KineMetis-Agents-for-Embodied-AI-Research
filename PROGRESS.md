@@ -8,6 +8,21 @@
 
 ## Verified locally on Windows
 
+### World models M1, part 7: the agent review (1 January 2027)
+
+The engineer and supervisor reviewed the three-seed result. The verdict appears on the World Models page. **Both agents are scripted.** They follow fixed rules, so this shows that the review process works on a real result. It is not an independent judgement of the science.
+
+- **Verdict.** The claim that the model uses the robot's actions was accepted for one task, one camera and eight validation recordings only. Planning, other tasks and other cameras remain open.
+- **The controller checks first.** `backend/world_review.py` recomputes the moving-bowl errors and the decision from the saved paths before either agent speaks, and again before publishing. It shares no code with `worldmodel/`. It found leads of 4.00, 5.05 and 4.59 mm at 10 steps, and every reported error matched within 0.05 mm.
+- **Its interval is a fresh estimate.** Resampling recordings again gave 3.05 to 6.27 mm, against 3.02 to 6.34 mm in part 5. The two use different random draws and are not compared automatically.
+- **The exchange.** The supervisor challenged seed 0, which has the smallest lead. All seeds share the same eight recordings, so it asked what could be claimed beyond them. The engineer limited the claim and the supervisor accepted.
+- **What stops a review.** Reported numbers that do not match, forecasts that change during the review, an agreed direction that contradicts the measurements, or an escalation. In each case nothing is published. Unfavourable and unclear results are published as they are.
+- **Tied to the evidence.** A review names the SHA-256 of the forecasts it covers. If they change, the page marks it out of date and its export is refused.
+- **Cost.** About one second, no GPU, no model calls and no spending.
+- **Proposed next.** Carry out the edited actions in the simulator and compare each outcome with the prediction, before any planning. Nothing starts without the operator.
+- **Tests.** 142 tests pass on Windows, 11 of them new. 19 world model tests pass in the Linux environment. Ruff, TypeScript, the Vite build and the full Chrome check pass. The Chrome check uses made-up data.
+- **Still open in M1.** The static online version. Live models have not taken part in this review.
+
 ### World models M1, part 6: the World Models page (1 January 2027)
 
 The dashboard opens on a page that explores the saved forecasts. It runs on this computer only. Nothing was published.
