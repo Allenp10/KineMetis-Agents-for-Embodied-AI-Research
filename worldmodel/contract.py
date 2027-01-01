@@ -8,7 +8,6 @@ import json
 import re
 from pathlib import Path
 
-import av
 import numpy as np
 
 from worldmodel.data import Demos, best_shift, moving_windows, split_digest
@@ -26,6 +25,8 @@ def image_error(a, b):
 
 
 def save_image(path, pixels):
+    import av
+
     frame = av.VideoFrame.from_ndarray(np.ascontiguousarray(pixels), format="rgb24")
     with av.open(str(path), "w") as out:
         stream = out.add_stream("png", rate=1)
@@ -138,6 +139,42 @@ def check_demo(replayer, demo, folder, name):
     }
 
 
+def judge(report):
+    """Pass or fail for each rule the world model relies on. Needs no simulator."""
+    demos = list(report.get("demos", {}).values())
+    controller = report.get("controller", {})
+    each = {
+        "arm readings are saved one step after their state": lambda d: (
+            d["arm_recording_shift"] == 1 and d["arm_error_mm_by_shift"]["1"] < 2
+        ),
+        "images are saved one step late and only upside down": lambda d: (
+            d["image_best"] == "same@t+1"
+        ),
+        "each position action moves the arm along its own axis": lambda d: (
+            min(d["action_to_motion_correlation"]) >= 0.8
+        ),
+        "actions stay between -1 and 1": lambda d: (
+            d["action_range"][0] >= -1 and d["action_range"][1] <= 1
+        ),
+        "the gripper action is -1 or +1, and +1 closes it": lambda d: (
+            set(d["gripper_values"]) <= {-1, 1}
+            and d["finger_change_when_positive_mm"] < 0
+        ),
+        "the bowl is carried": lambda d: d["bowl_travel_mm"] > 50,
+    }
+    checks = {
+        "the control rate is 20 Hz": report.get("control_hz") == 20,
+        "actions are relative movements": controller.get("control_delta") is True,
+        "at least three training demonstrations were checked": len(demos) >= 3,
+    }
+    for label, rule in each.items():
+        try:
+            checks[label] = bool(demos) and all(rule(d) for d in demos)
+        except (KeyError, TypeError, ValueError, IndexError):
+            checks[label] = False
+    return {"passed": all(checks.values()), "checks": checks}
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("file")
@@ -166,8 +203,10 @@ def main():
         report["demos"][name] = check_demo(replayer, demos.load(name), folder, name)
         print(name, json.dumps(report["demos"][name]), flush=True)
     demos.close()
+    report["verdict"] = judge(report)
     (folder / "contract.json").write_text(json.dumps(report, indent=1))
-    print("CONTRACT DATA WRITTEN", flush=True)
+    print("CONTRACT DATA WRITTEN", json.dumps(report["verdict"]), flush=True)
+    raise SystemExit(not report["verdict"]["passed"])
 
 
 if __name__ == "__main__":

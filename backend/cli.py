@@ -51,7 +51,7 @@ def parser():
     run = research.add_parser(
         "run", help="Run a bounded simulation. Defaults to offline GridWorld."
     )
-    run.add_argument("--protocol", choices=["grid", "reach"], default="grid")
+    run.add_argument("--protocol", choices=["grid", "reach", "world"], default="grid")
     run.add_argument("--budget-usd", type=float, default=0)
     run.add_argument("--tokens", type=int)
     run.add_argument(
@@ -83,11 +83,22 @@ def parser():
     )
     run.add_argument(
         "--negotiate",
-        action="store_true",
-        help="Enable a bounded evidence challenge on GridWorld",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Debate the evidence before publishing a GridWorld round. World studies always do",
     )
     run.add_argument("--rollouts", type=int, help="MuJoCo reaches, 216 to 408")
+    run.add_argument(
+        "--gpu",
+        action="store_true",
+        help="Approve one world model study on the GPU. Without it, world is a practice run on made-up data",
+    )
+    run.add_argument("--updates", type=int, help="World model training length")
+    run.add_argument("--minutes", type=int, help="World model time limit")
     research.add_parser("status").add_argument("task_id")
+    research.add_parser(
+        "finding", help="Read a completed study's result and debate"
+    ).add_argument("task_id")
 
     mcp = groups.add_parser("mcp").add_subparsers(dest="action", required=True)
     for action in ("serve", "list", "call", "config"):
@@ -97,8 +108,8 @@ def parser():
         )
         sub.add_argument(
             "--allow-study",
-            choices=["grid", "reach"],
-            help="Enable a single offline study for the engineer",
+            choices=["grid", "reach", "world-practice", "world"],
+            help="Enable one study for the engineer. Choosing world approves one GPU study",
         )
         sub.add_argument(
             "--grant-id",
@@ -112,6 +123,7 @@ def parser():
                     "task_status",
                     "budget_status",
                     "compute_status",
+                    "study_finding",
                     "run_study",
                 ],
             )
@@ -164,12 +176,44 @@ async def dispatch(args, request):
     if args.group == "research":
         if action == "status":
             return await request("GET", "/api/gateway/tasks/" + task_id(args.task_id))
+        if action == "finding":
+            return await request(
+                "GET", f"/api/gateway/tasks/{task_id(args.task_id)}/finding"
+            )
+        if args.protocol == "world":
+            if (
+                args.rates
+                or args.panel
+                or args.replicate
+                or not args.negotiate
+                or args.rollouts is not None
+                or args.seed is not None
+                or args.budget_usd < 0
+                or args.allow_paid != (args.budget_usd > 0)
+                or (args.allow_paid and not args.configured)
+            ):
+                raise ValueError
+            body = dict(
+                practice=not args.gpu,
+                confirm=args.gpu,
+                configured=args.configured,
+                dollars=args.budget_usd,
+            )
+            for key, value in (
+                ("updates", args.updates),
+                ("minutes", args.minutes),
+                ("budget", args.tokens),
+            ):
+                if value is not None:
+                    body[key] = value
+            return summary(await request("POST", "/api/world-studies", body))
+        if args.gpu or args.updates is not None or args.minutes is not None:
+            raise ValueError
         if args.protocol == "reach":
             if (
                 args.configured
                 or args.allow_paid
                 or args.budget_usd
-                or args.negotiate
                 or args.rates
                 or args.panel
                 or args.replicate
@@ -270,7 +314,14 @@ def main():
     except (KeyboardInterrupt, BrokenPipeError):
         return 130
     except Exception as error:
-        if isinstance(error, httpx.HTTPStatusError):
+        if type(error).__name__ == "Declined":
+            print(error, file=sys.stderr)
+        elif isinstance(error, httpx.ConnectError):
+            print(
+                f"The KineMetis controller is not running on port {args.port}. Start it, then try again.",
+                file=sys.stderr,
+            )
+        elif isinstance(error, httpx.HTTPStatusError):
             print(
                 f"Controller declined the request (HTTP {error.response.status_code}).",
                 file=sys.stderr,

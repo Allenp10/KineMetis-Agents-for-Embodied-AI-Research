@@ -8,6 +8,20 @@
 
 ## Verified locally on Windows
 
+### World models step 1: studies the app runs itself (1 January 2027)
+
+Checked on Linux with a CPU, made-up data and scripted agents. **No GPU run, no real recordings and no Windows run yet.**
+
+- **One request, whole study.** The engineer proposes, the supervisor challenges, then 13 jobs train, forecast, apply the three-seed rule and recompute every number. The agents debate the result and the finding is saved. A practice study takes about two and a half minutes.
+- **Three ways in.** The full study was run from the dashboard in Chrome and through a live MCP client, which also read the finding. The CLI started one and read a finding.
+- **Killed halfway.** Training stopped after its first checkpoint, the controller restarted, and the study resumed it by itself. The final weights were identical to an uninterrupted run. An edited checkpoint was refused.
+- **Tampering.** An edited forecast file blocked the finding. So did an edited number, even with its hash updated to match. The recheck found a 0.02 mm change in moving-bowl, still-bowl and arm errors.
+- **Agents cannot invent numbers.** A reply that contradicts the outcome or cites an unchecked millimetre value stops the study.
+- **Robot data check** now passes or fails. Its limits come from documented facts and have not been tried on the real `contract.json`.
+- **Also changed.** CLI and MCP GridWorld studies now include the debate. A stopped controller gives a clear message. World-model tests and lint were added to GitHub checks.
+- **Tests.** 166 passed and one was skipped. Ruff, the dashboard build and the full Chrome check pass.
+- **Still open.** Reproduce the three-seed result on the GPU from Windows. Model weights have no backup.
+
 ### Orchestration, CLI and MCP check (1 January 2027)
 
 Nothing in the app was changed. The goal, done criteria and gaps are in Part 0 of [the plan](docs/WORLD_MODELS_PLAN.md).

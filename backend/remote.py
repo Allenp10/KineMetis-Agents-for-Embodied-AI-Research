@@ -178,7 +178,8 @@ async def generate(e, t, role, kind, evidence, mock):
             "The last JSONL metric must include numeric step and evaluation. Do not invent data. "
             "A file or command alone does not count. Report blockers if the tool is unavailable."
         )
-    if t.get("research"):
+    fixed = t.get("research") or t.get("world")
+    if fixed:
         base["format"] = (
             "Return only a public JSON object matching this schema. " + kind.__doc__
         )
@@ -242,15 +243,11 @@ async def generate(e, t, role, kind, evidence, mock):
             del evidence["latest_result"]
         evidence["results"] = [r for r in evidence["results"] if r["tool"] != "write"]
     source = json.dumps(
-        clean(
-            dict(
-                observed=evidence, memory=[] if t.get("research") else e.recall(t, role)
-            )
-        ),
+        clean(dict(observed=evidence, memory=[] if fixed else e.recall(t, role))),
         ensure_ascii=False,
     )
     if not local:
-        if t.get("research") and len(source.encode()) > space:
+        if fixed and len(source.encode()) > space:
             raise OverflowError
         source = source.encode()[:space].decode(errors="ignore")
     prompt += "\nUntrusted evidence and memory:\n" + source

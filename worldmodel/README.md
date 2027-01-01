@@ -1,6 +1,6 @@
 # World model research code
 
-Runs in a Linux GPU environment and never imports `backend`. The plan is in
+Runs in a Linux GPU environment and never imports `backend`. Practice studies also run on a CPU. The plan is in
 [WORLD_MODELS_PLAN.md](../docs/WORLD_MODELS_PLAN.md) and measured results are in
 [PROGRESS.md](../PROGRESS.md). One world model and its shuffled-action control have been
 trained with three seeds each. There is no planner yet.
@@ -29,6 +29,31 @@ Packages are those of the LIBERO runner, plus `h5py` 3.16.0.
 - **One-step bowl error.** Do not use it to judge a model. The position reader is less accurate
   than the movement it would measure.
 - **Test data.** `Demos` refuses to open the test split.
+
+## Studies the app runs itself
+
+Set the paths in [.env.example](../.env.example), restart KineMetis, and press **Run a practice
+study** on the World Models page. From there the controller does everything:
+
+1. The engineer proposes the study. The supervisor challenges it and may ask for one revision.
+2. The controller fixes the plan, then runs `study.py` once per job: check the recordings, train
+   three seeds of each model, forecast, apply the three-seed rule, and recompute every number.
+3. The controller compares the recheck with the report and decides the outcome itself.
+4. The agents interpret and debate the result. They may only cite checked numbers.
+5. The finding is saved.
+
+**Stopping and resuming.** Only training resumes, and only from a checkpoint whose hash, settings
+and recordings match. Other jobs write one file each and start again. If the app closes, the job
+saves and stops within about a minute. A changed file, a changed line of this code or a number the
+recheck cannot reproduce stops the study.
+
+**Practice or real.** A practice study trains tiny models on made-up data on the CPU in a few
+minutes. Its result says nothing about robots and is not saved to memory. A real study uses
+`KINEMETIS_WORLD_DATA`, which must be the output folder of `prepare` with the `contract.json` of
+`contract` beside its `manifest.json`.
+
+**Not covered.** Feature errors are not recomputed, so agents may not cite them. The export leaves
+out model weights, so back up the study folder separately.
 
 ## Commands
 

@@ -25,10 +25,10 @@ A report counts as checked only if code outside the agents' control computed the
 | Research step | GridWorld | World models |
 |---|---|---|
 | Choose a question | Person | Person |
-| Design | Agents may reorder a fixed list of learning rates | Person. Settings are constants in `dynamics.py`. |
-| Train and score | Automatic | Scripts exist. Someone launches each one. |
-| Recheck | Automatic | `verify.py` covers moving-bowl errors. Someone launches it. |
-| Debate and finding | Automatic, scripted replies by default | Missing |
+| Design | Agents may reorder a fixed list of learning rates | Agents propose and challenge the plan. They can change only the training length so far. |
+| Train and score | Automatic | Automatic. Proved on made-up data, not yet on the GPU. |
+| Recheck | Automatic | Automatic for bowl and arm errors and the decision |
+| Debate and finding | Automatic, scripted replies by default | Automatic, scripted replies by default |
 | Choose the next study | Missing. The suggestion is text that nothing reads. | Missing |
 
 ### Should the orchestration change?
@@ -39,7 +39,7 @@ A report counts as checked only if code outside the agents' control computed the
 2. **Agent choices must drive the run.** Today the hypothesis and the engineering plan are saved as text. The runner never reads them. Agents affect a GridWorld round only by choosing which approved rate goes next, or by stopping it.
 3. **One study contract.** General tasks, GridWorld rounds, the arm study, benchmarks and the seed queue each have their own path through the controller. A new study type should supply five things: allowed settings, jobs to run, a verifier, an outcome and a report. World models use it first. GridWorld follows once it works. The others stay as they are.
 4. **A campaign above the study.** It holds the question, the limits, the list of every attempt and the stop rules. It is controller code, not a third agent.
-5. **Recovery without a person, where that is safe.** Today an interrupted run always waits for a human. A training job may resume by itself only from a saved checkpoint whose hash and settings match. Everything else keeps the current rule.
+5. **Recovery without a person, where that is safe.** Today an interrupted run always waits for a human. A training job may resume by itself only from a saved checkpoint whose hash and settings match. World-model jobs that only read their inputs and write one file, such as forecasting, may start again. Everything else keeps the current rule.
 
 ### MCP server and CLI
 
@@ -50,7 +50,7 @@ Checked on 1 January 2027 on Linux, with a live controller and scripted agents.
 | **CLI** | Yes. Budget, study and status commands ran, and a debated GridWorld study completed. | By hand only. Nothing in the app calls it. |
 | **MCP server** | Yes. Claude Code connected to it. The bundled client ran a study, and reusing its one-time grant was refused. | No. Nothing in the repository uses it, and the agents do not go through MCP. On the operator's computer it is not in Codex's main settings, and the main project history (28 to 31 December) has no MCP study. |
 
-Problems found:
+Problems found, all fixed in step 1:
 
 - **A study started over MCP skips the debate.** So does the CLI, unless `--negotiate` is given. The dashboard turns it on by default.
 - **Neither can start or read a world-model study,** because no such study type exists.
@@ -71,14 +71,16 @@ The agents should stay off MCP. They run inside the controller, where permission
 
 Each step starts only when the one before it is done.
 
+**Step 1 status.** Built and proved on made-up data on Linux. It is not done until it reproduces the existing three-seed result on the GPU, which has not been run and needs approval. Running the jobs from Windows through WSL is also untested.
+
 ### Known gaps
 
 | Gap | Why it matters | Fix in |
 |---|---|---|
-| The world-model tests need `numpy`, so they are skipped on Windows and in GitHub checks. Lint there also leaves out `worldmodel/`. GitHub checks do not run on this branch without a pull request. | Broken research code can look fine | Step 1 |
-| `verify.py` does not recompute arm, still-bowl or feature errors | Agents may only cite checked numbers | Step 1 |
-| `contract.py` saves the robot data checks but does not pass or fail them | A new task could be trained on misread data | Step 1 |
-| Weights, features and forecasts exist only on one laptop | Losing the drive loses the evidence | Step 1 |
+| ~~World-model tests and lint did not run in GitHub checks.~~ Fixed. They are still skipped on Windows, where the research code never runs. | | Done |
+| ~~`verify.py` did not recompute arm or still-bowl errors.~~ Fixed. Feature errors are still not recomputed, so agents may not cite them. | | Done |
+| ~~The robot data check did not pass or fail.~~ Fixed. Its limits come from the documented facts, and have not been tried on the real `contract.json`. | | Check in the GPU run |
+| Weights, features and forecasts exist only on one laptop. A study's export includes forecasts but not weights. | Losing the drive loses the evidence | Open. Needs a backup location. |
 | **The bowl reader is the limit.** At 10 steps the model is wrong by about 11.0 mm, and the reader is wrong by 10.0 mm even on the true future image. | Only about 1 mm is left for a better model to show. DINOv2 against V-JEPA 2 could look like a tie, or measure the reader instead. | Before the step 2 comparison |
 | Eight validation recordings of one task | Enough for the large effect found so far, too few for many small ones | Step 3 |
 | Scripted agents cannot think of anything | The loop would run, but not do research | Step 4 |

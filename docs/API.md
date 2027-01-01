@@ -17,6 +17,9 @@ The API expects a loopback Host, matching Origin when present and `X-Control: 1`
 | POST /api/gateway/studies | Consume one operator `grant_id` and submit fixed offline `protocol` (grid or reach). A reused grant returns 409. See [MCP permissions](MCP_CLI.md). |
 | POST /api/tasks | Create an Objective and enqueue it immediately. Optional `negotiate` enables one counterproposal per revision. |
 | POST /api/research | Start a paired simulation. An empty object uses the offline defaults. Optional `negotiate` enables a bounded challenge to each comparison. See [Research protocols](RESEARCH.md). |
+| POST /api/world-studies | Start a world model study. An empty object starts a practice study on made-up data. `practice: false` needs `confirm: true` and `KINEMETIS_ALLOW_WORLD=1`. |
+| GET /api/world-studies/{key}/bundle | Recheck and download a completed world model study as ZIP, without model weights. Incomplete or changed evidence returns 409. |
+| GET /api/gateway/tasks/{key}/finding | Result, debate and limits of a completed study. |
 | GET /api/research/{key}/bundle | Recheck and download a completed study as ZIP. Incomplete or changed evidence returns 409. |
 | POST /api/reach-studies | Queue the five-stage adaptive MuJoCo study. Send `{}` for defaults or specify integer `seed` (0–2147483647, default 20261230) and `budget` (216–408 reaches, default 312). Requires the `simulation.reach_study` capability. Export the completed task with the benchmark bundle endpoint. |
 | POST /api/benchmarks | Submit a fixed simulation with `mode` set to `reach`, `probe` or `libero`. See [Simulation Lab](SIMULATION.md) for access and evidence checks. |

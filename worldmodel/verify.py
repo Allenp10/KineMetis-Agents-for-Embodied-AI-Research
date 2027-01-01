@@ -17,6 +17,7 @@ import numpy as np
 
 HORIZONS = (1, 5, 10, 25)
 MOVED = 0.005
+PARTS = ("bowl_moving", "bowl_still", "arm")
 
 
 def error_mm(guess, truth):
@@ -47,38 +48,141 @@ def resampled(first, second, draws=4000):
     return [round(gaps[int(draws * q)], 2) for q in (0.025, 0.975)]
 
 
-def tally_forecasts(root, seed):
-    """Squared bowl error and count over moving windows, by horizon, forecast and demo."""
-    demos = json.loads((root / "manifest.json").read_text())["demos"]
-    saved = np.load(root / "dynamics" / f"forecasts-{seed}.npz")
+def tally_parts(data, folder, seed):
+    """Squared error and count, by part, horizon, forecast and demo.
+
+    Parts are the bowl while it moves, the bowl while it does not, and the arm.
+    """
+    demos = json.loads((data / "manifest.json").read_text())["demos"]
+    saved = np.load(folder / f"forecasts-{seed}.npz")
     order = [
         n for s in ("train", "validation") for n in demos if demos[n]["split"] == s
     ]
     where = {int(row): i for i, row in enumerate(saved["rows"])}
     ways = ("real", "shuffled", "real_wrong_actions")
-    start, tally = 0, {h: {} for h in HORIZONS}
+    guesses = {w: {h: saved[f"{w}_{h}"] for h in HORIZONS} for w in ways}
+    reader = saved["reader"]
+    start, tally = 0, {p: {h: {} for h in HORIZONS} for p in PARTS}
     for name in order:
-        with np.load(root / "frames" / f"{name}.npz") as frames:
-            path = frames["bowl"]
+        with np.load(data / "frames" / f"{name}.npz") as frames:
+            arm, bowl = frames["arm"], frames["bowl"]
         if demos[name]["split"] == "validation":
             for h in HORIZONS:
+                moves = set(moving(bowl, h))
                 # Two earlier frames are needed as history.
-                for t in (t for t in moving(path, h) if t >= 2):
-                    guesses = {w: saved[f"{w}_{h}"][where[start + t]][3:] for w in ways}
-                    guesses["stays_still_true"] = path[t]
-                    guesses["stays_still_read"] = saved["reader"][start + t][3:]
-                    guesses["reader_on_true_future"] = saved["reader"][start + t + h][
-                        3:
-                    ]
-                    for way, guess in guesses.items():
-                        cell = tally[h].setdefault(way, {}).setdefault(name, [0.0, 0])
-                        cell[0] += sum(
-                            (float(a) - float(b)) ** 2
-                            for a, b in zip(guess, path[t + h], strict=True)
-                        )
-                        cell[1] += 3
-        start += len(path)
+                for t in range(2, len(bowl) - h):
+                    row = where[start + t]
+                    found = {w: guesses[w][h][row] for w in ways}
+                    found["stays_still_true"] = [*arm[t], *bowl[t]]
+                    found["stays_still_read"] = reader[start + t]
+                    found["reader_on_true_future"] = reader[start + t + h]
+                    for part, cut, truth in (
+                        ("bowl_moving" if t in moves else "bowl_still", 3, bowl),
+                        ("arm", 0, arm),
+                    ):
+                        for way, guess in found.items():
+                            cells = tally[part][h].setdefault(way, {})
+                            cell = cells.setdefault(name, [0.0, 0])
+                            cell[0] += sum(
+                                (float(a) - float(b)) ** 2
+                                for a, b in zip(
+                                    guess[cut : cut + 3], truth[t + h], strict=True
+                                )
+                            )
+                            cell[1] += 3
+        start += len(bowl)
     return tally
+
+
+def tally_forecasts(root, seed):
+    """The moving-bowl part, by horizon, forecast and demo."""
+    return tally_parts(root, root / "dynamics", seed)["bowl_moving"]
+
+
+REPORTED = {
+    "real_mm": "real",
+    "shuffled_mm": "shuffled",
+    "wrong_actions_mm": "real_wrong_actions",
+    "stays_still_mm": "stays_still_read",
+    "reader_on_true_future_mm": "reader_on_true_future",
+}
+
+
+def root_mm(cells, picked=None):
+    """Error over whole demonstrations, each given as (squared sum, count)."""
+    chosen = cells if picked is None else [cells[i] for i in picked]
+    return 1000 * math.sqrt(math.fsum(c[0] for c in chosen) / sum(c[1] for c in chosen))
+
+
+def recheck(data, folder, draws=4000):
+    """Recompute every number in seeds.json and its decision from the saved arrays."""
+    report = json.loads((folder / "seeds.json").read_text())
+    runs = [tally_parts(data, folder, seed) for seed in report["seeds"]]
+    wrong, table, decision = [], {}, None
+    for h in HORIZONS:
+        for part in PARTS:
+            claimed = report["horizons"][str(h)][part]
+            tallies = [run[part][h] for run in runs]
+            windows = sum(c[1] for c in tallies[0]["real"].values()) // 3
+            row = {"windows": windows}
+            if windows != claimed["windows"]:
+                wrong.append([h, part, "windows", claimed["windows"], windows])
+            cells = {
+                way: [list(t[way].values()) for t in tallies]
+                for way in REPORTED.values()
+            }
+            for label, way in REPORTED.items():
+                row[label] = [root_mm(c) for c in cells[way]]
+                for a, b in zip(claimed[label], row[label], strict=True):
+                    if not abs(a - b) <= 0.0051:
+                        wrong.append([h, part, label, a, round(b, 3)])
+            pairs = list(zip(cells["real"], cells["shuffled"], strict=True))
+            gaps = [root_mm(a) - root_mm(b) for a, b in pairs]
+            rng, count = random.Random(7), len(pairs[0][0])
+            means = []
+            for _ in range(draws):
+                pick = rng.choices(range(count), k=count)
+                means.append(
+                    math.fsum(root_mm(a, pick) - root_mm(b, pick) for a, b in pairs)
+                    / len(pairs)
+                )
+            means.sort()
+            row["difference_mm"] = gaps
+            row["mean_difference_mm"] = math.fsum(gaps) / len(gaps)
+            ends = [means[int(draws * q)] for q in (0.025, 0.975)]
+            row["interval_over_demonstrations"] = ends
+            for a, b in zip(claimed["difference_mm"], gaps, strict=True):
+                if not abs(a - b) <= 0.0051:
+                    wrong.append([h, part, "difference_mm", a, round(b, 3)])
+            if not abs(claimed["mean_difference_mm"] - row["mean_difference_mm"]) <= (
+                0.0051
+            ):
+                wrong.append([h, part, "mean_difference_mm"])
+            theirs = claimed["interval_over_demonstrations"]
+            # Different random draws, so the ends agree only approximately.
+            room = 0.1 * (theirs[1] - theirs[0]) + 0.02
+            if any(abs(a - b) > room for a, b in zip(ends, theirs, strict=True)):
+                wrong.append([h, part, "interval", theirs, ends])
+            if h == 10 and part == "bowl_moving":
+                decision = all(g < 0 for g in gaps) and ends[1] < 0
+            table.setdefault(str(h), {})[part] = {
+                k: [round(x, 3) for x in v]
+                if isinstance(v, list)
+                else round(v, 3)
+                if isinstance(v, float)
+                else v
+                for k, v in row.items()
+            }
+    if decision != report["uses_actions_across_seeds"]:
+        wrong.append(["decision", report["uses_actions_across_seeds"], decision])
+    source = (folder / "seeds.json").read_bytes()
+    return {
+        "seeds": report["seeds"],
+        "mismatches": wrong,
+        "horizons": table,
+        "uses_actions_across_seeds": decision,
+        "seeds_sha256": hashlib.sha256(source).hexdigest(),
+    }
 
 
 def check_forecasts(root, seed):

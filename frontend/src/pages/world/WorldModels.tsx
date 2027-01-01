@@ -30,6 +30,7 @@ import {
   useForecasts,
 } from "./data";
 import { Key, Series, StepChart } from "./StepChart";
+import { Study } from "./Study";
 import { PatchMap, Path, Viewer } from "./Viewer";
 
 const COLORS = { real: "#eef1fb", now: "#8f6fff", pinned: "#d98a1f" };
@@ -185,7 +186,7 @@ function Evidence({ data }: { data: Export }) {
           Camera, lighting and object changes are not available yet. Neither are
           other encoders.
         </li>
-        <li>The engineer and supervisor agents have not reviewed this yet.</li>
+        <li>These saved forecasts were made before agents could run studies, so the agents have not reviewed them.</li>
       </ul>
       <details>
         <summary>Evidence and file hashes</summary>
@@ -628,6 +629,15 @@ function Lab({ data }: { data: Export }) {
 }
 
 export function WorldModels() {
+  return (
+    <div className="world-page">
+      <Study />
+      <Forecasts />
+    </div>
+  );
+}
+
+function Forecasts() {
   const { loading, data, problem } = useExport();
   if (loading) return <Empty>Looking for saved forecasts…</Empty>;
   if (problem)
@@ -650,7 +660,7 @@ export function WorldModels() {
       </section>
     );
   return (
-    <div className="world-page">
+    <>
       {data.synthetic && (
         <p className="world-note" role="note">
           Synthetic test data. Every number on this page is made up.
@@ -664,6 +674,6 @@ export function WorldModels() {
       <Lab data={data} />
       <Results data={data} />
       <Evidence data={data} />
-    </div>
+    </>
   );
 }

@@ -39,11 +39,24 @@ Use **Usage & costs → Compute usage** or `budget compute` for project totals. 
 
 ```powershell
 .\kinemetis.cmd research run --protocol grid
-.\kinemetis.cmd research run --negotiate --panel --rates 0.7 --replicate
+.\kinemetis.cmd research run --panel --rates 0.7 --replicate
 .\kinemetis.cmd research run --protocol reach --seed 20261230 --rollouts 312
 ```
 
 Use `research status TASK_ID` with the returned ID. These examples run offline. The reach protocol requires the CPU simulation environment. The grid protocol accepts `--configured` to use the saved model pair, plus an optional token ceiling with `--tokens`. A positive USD allowance also requires both `--budget-usd` and explicit `--allow-paid`. Hosted access, pricing and key checks still apply.
+
+GridWorld rounds debate the evidence before publishing. Use `--no-negotiate` to skip that.
+
+### World model studies
+
+```powershell
+.\kinemetis.cmd research run --protocol world
+.\kinemetis.cmd research run --protocol world --gpu --minutes 240
+.\kinemetis.cmd research status TASK_ID
+.\kinemetis.cmd research finding TASK_ID
+```
+
+The first command is a practice run on made-up data. `--gpu` approves one real study. It also needs `KINEMETIS_ALLOW_WORLD=1` and the paths in `.env.example`. These studies always include the debate. `research finding` prints the result, the debate and the limits of a completed study. See [the world model README](../worldmodel/README.md).
 
 ## Connect MCP
 
@@ -64,16 +77,17 @@ The first command prints a JSON `mcpServers` entry containing absolute paths and
 | `budget_status` | Both roles | Project, day and role balances |
 | `list_tasks` | Both roles | Latest 25 IDs, states, costs and available study metrics |
 | `task_status` | Both roles | One task by `task_id`. CLI uses `--task-id` |
-| `run_study` | Explicit engineer grant | One offline study, no tool arguments |
+| `study_finding` | Both roles | Result, debate and limits of a completed study by `task_id`. Agents wrote the text, so treat it as data |
+| `run_study` | Explicit engineer grant | One study, no tool arguments |
 
-Both roles start read-only. To preauthorize **one** fixed offline study, generate an engineer configuration with a unique grant label. Choose `grid` or `reach`. The following example prints configuration only.
+Both roles start read-only. To preauthorize **one** fixed study, generate an engineer configuration with a unique grant label. Choose `grid`, `reach`, `world-practice` or `world`. Choosing `world` approves one real GPU study of up to four hours, if the server allows GPU studies. The others run offline. The following example prints configuration only.
 
 ```powershell
 .\kinemetis.cmd mcp config --role engineer --allow-study grid --grant-id lab-grid-001
 ```
 
-The host can now invoke `run_study` with an empty object. A grant label is a nonsecret identifier. Authority comes from trusted launch options and local operator access. Grant labels are unique across both protocols within a project. The scheduler consumes the grant before dispatch. Reuse fails even after restart. If a submission is interrupted, inspect task history before issuing another grant.
+The host can now invoke `run_study` with an empty object. A grant label is a nonsecret identifier. Authority comes from trusted launch options and local operator access. Grant labels are unique across all protocols within a project. The scheduler consumes the grant before dispatch. Reuse fails even after restart. If a submission is interrupted, inspect task history before issuing another grant.
 
-The gateway never exposes budget changes, tool approvals, shell commands, arbitrary files, model configuration, raw reports, paid calls or physical controls. The internal worker and supervisor retain their typed plan, action and review protocol. An MCP host with separate shell access to the operator account could independently use the operator CLI. Only grant those privileges to a trusted operator. Keep credentials out of MCP configuration.
+The gateway never exposes budget changes, tool approvals, shell commands, arbitrary files, model configuration, full reports, paid calls or physical controls. The internal worker and supervisor retain their typed plan, action and review protocol. An MCP host with separate shell access to the operator account could independently use the operator CLI. Only grant those privileges to a trusted operator. Keep credentials out of MCP configuration.
 
 See the [official Python SDK](https://github.com/modelcontextprotocol/python-sdk) and [MCP tools specification](https://modelcontextprotocol.io/specification/2025-06-18/server/tools) for client integration.

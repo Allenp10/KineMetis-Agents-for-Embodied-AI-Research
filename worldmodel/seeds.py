@@ -75,11 +75,11 @@ def holds(block):
     )
 
 
-def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("folder")
-    folder = Path(parser.parse_args().folder) / "dynamics"
-    runs = [dict(np.load(folder / f"forecasts-{seed}.npz")) for seed in SEEDS]
+def report_on(folder, seeds=SEEDS):
+    """Write seeds.json from one forecasts file per seed."""
+    if len(set(seeds)) != 3:
+        raise SystemExit("The rule is defined for three different seeds.")
+    runs = [dict(np.load(folder / f"forecasts-{seed}.npz")) for seed in seeds]
     owner, positions, rows = (runs[0][k] for k in ("owner", "positions", "rows"))
     if any(
         not np.array_equal(r[k], runs[0][k])
@@ -87,7 +87,7 @@ def main():
         for k in ("owner", "positions", "rows")
     ):
         raise SystemExit("The seeds were not scored on the same windows.")
-    report = {"seeds": SEEDS, "horizons": {}}
+    report = {"seeds": list(seeds), "horizons": {}}
     for h in HORIZONS:
         inside, moves, target = chosen_windows(owner, positions, rows, h)
         block = {}
@@ -124,7 +124,14 @@ def main():
         report["horizons"][str(h)] = block
     report["uses_actions_across_seeds"] = holds(report["horizons"]["10"]["bowl_moving"])
     (folder / "seeds.json").write_text(json.dumps(report, indent=1))
-    print(json.dumps(report, indent=1))
+    return report
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("folder")
+    folder = Path(parser.parse_args().folder) / "dynamics"
+    print(json.dumps(report_on(folder), indent=1))
 
 
 if __name__ == "__main__":

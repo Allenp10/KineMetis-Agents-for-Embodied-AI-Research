@@ -1290,3 +1290,35 @@ article summary {
 .world-list li {
   margin: 6px 0;
 }
+.study {
+  margin-top: 18px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
+.study-steps {
+  margin: 14px 0;
+  padding-left: 22px;
+  color: var(--muted);
+}
+.study-steps li {
+  margin: 6px 0;
+}
+.study-steps .done::marker {
+  color: var(--green);
+}
+.study-steps .now {
+  color: var(--fg);
+  font-weight: 600;
+}
+.study-steps em {
+  display: block;
+  font-weight: 400;
+}
+.study-talk dt {
+  margin-top: 12px;
+  color: var(--muted);
+}
+.study-talk dd {
+  margin: 4px 0 0;
+  overflow-wrap: anywhere;
+}

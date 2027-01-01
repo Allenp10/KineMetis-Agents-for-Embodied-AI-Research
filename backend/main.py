@@ -34,6 +34,7 @@ from . import (
     studies,
     tools,
     world,
+    world_study,
 )
 from .engine import Engine
 from .lifecycle import STOP
@@ -243,6 +244,10 @@ def create_app(root=None, delay=0.35):
     async def gateway_task(key: str):
         return gateway.summary(task(key))
 
+    @app.get("/api/gateway/tasks/{key}/finding")
+    async def gateway_finding(key: str):
+        return gateway.finding(task(key))
+
     @app.post("/api/gateway/studies")
     async def gateway_study(spec: gateway.Grant):
         return gateway.submit(e, spec)
@@ -274,6 +279,7 @@ def create_app(root=None, delay=0.35):
             compute=e.meter.summary(),
             negotiation_enabled=True,
             simulation=benchmarks.capabilities(),
+            world_study=world_study.capabilities(),
             sources=list(projects.available()),
             cartpole=runtime.rl_available(),
             studies=studies.summaries(e),
@@ -390,6 +396,39 @@ def create_app(root=None, delay=0.35):
             media_type="application/zip",
             headers={
                 "Content-Disposition": f'attachment; filename="research-{t["id"]}.zip"'
+            },
+        )
+
+    @app.post("/api/world-studies")
+    async def start_world_study(spec: world_study.Request):
+        try:
+            return world_study.create(e, spec)
+        except PermissionError:
+            raise HTTPException(
+                403,
+                "Confirm the GPU run and check model access and the spending limit.",
+            ) from None
+        except ValueError:
+            raise HTTPException(
+                409, "The world model environment is not set up. See worldmodel/README."
+            ) from None
+
+    @app.get("/api/world-studies/{key}/bundle")
+    async def world_bundle(key: str):
+        t = s.tasks.get(key)
+        if not t or not t.get("world"):
+            raise HTTPException(404, "Unknown world model study")
+        try:
+            data = world_study.bundle(e, t)
+        except (ValueError, KeyError, TypeError, OSError, IndexError):
+            raise HTTPException(
+                409, "Study incomplete or evidence changed. Export blocked."
+            ) from None
+        return Response(
+            data,
+            media_type="application/zip",
+            headers={
+                "Content-Disposition": f'attachment; filename="world-{t["id"]}.zip"'
             },
         )
 

@@ -315,17 +315,22 @@ def inspect_interruption(root, b):
         )
 
 
-def gpu_reason(e):
+def uses_gpu(t):
+    """A managed GPU job that is running now."""
+    world = t.get("world")
+    return t.get("active") and (
+        t.get("benchmark", {}).get("config", {}).get("mode") == "libero"
+        or (world and world["phase"] == "Work" and not world["config"]["practice"])
+    )
+
+
+def gpu_reason(e, free=MIN_FREE, own=None):
     gpu = e.health.get("gpu")
     if not gpu or time.time() - e.health.get("at", 0) > 10:
         return "Waiting for a current GPU reading"
-    if gpu[2] - gpu[1] < MIN_FREE:
-        return f"Waiting for {MIN_FREE} MiB free on GPU 0"
-    if any(
-        t.get("benchmark", {}).get("config", {}).get("mode") == "libero"
-        and t.get("active")
-        for t in e.s.tasks.values()
-    ):
+    if gpu[2] - gpu[1] < free:
+        return f"Waiting for {free} MiB free on GPU 0"
+    if any(uses_gpu(t) for t in e.s.tasks.values() if t is not own):
         return "Waiting for the GPU evaluation slot"
     return ""
 

@@ -105,6 +105,19 @@ def profiles(e):
     }
 
 
+def permit(e, configured, dollars):
+    """Refuse configured models that are blocked, disconnected or paid without a limit."""
+    for p in profiles(e).values() if configured else ():
+        if not provider_allowed(p["provider"], p["url"]):
+            raise PermissionError
+        if p["provider"] in ("openai", "deepseek") and not remote.credential(
+            e, p["provider"]
+        ):
+            raise PermissionError
+        if p["provider"] in ("openai", "deepseek", "compatible") and not dollars:
+            raise PermissionError
+
+
 def create(e, spec):
     parent = e.s.tasks.get(spec.parent, {})
     if spec.parent and (
@@ -112,19 +125,7 @@ def create(e, spec):
         or not parent.get("research", {}).get("verified")
     ):
         raise ValueError("No completed parent")
-    if spec.configured:
-        for p in profiles(e).values():
-            if not provider_allowed(p["provider"], p["url"]):
-                raise PermissionError
-            if p["provider"] in ("openai", "deepseek") and not remote.credential(
-                e, p["provider"]
-            ):
-                raise PermissionError
-            if (
-                p["provider"] in ("openai", "deepseek", "compatible")
-                and not spec.dollars
-            ):
-                raise PermissionError
+    permit(e, spec.configured, spec.dollars)
     objective = f"Does changing the GridWorld learning rate from {spec.baseline:g} to {spec.candidate:g} improve alternate-start return?"
     info = dict(
         config=spec.model_dump(),

@@ -28,7 +28,7 @@ async def check(directory):
     for key in list(os.environ):
         if (
             key.endswith("_API_KEY")
-            or key.startswith("KINEMETIS_")
+            or (key.startswith("KINEMETIS_") and key != "KINEMETIS_WORLD_PYTHON")
             or key in ("PROJECTS_DIR", "RESEARCH_HOSTS")
         ):
             os.environ.pop(key, None)

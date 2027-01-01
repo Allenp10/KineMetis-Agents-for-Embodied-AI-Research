@@ -250,6 +250,7 @@ export function Details() {
     if (
       ["revise", "retry", "resume"].includes(k) &&
       !t.research &&
+      !t.world &&
       [config.worker, config.supervisor].some((a) =>
         ["openai", "deepseek", "compatible"].includes(a.provider),
       ) &&
@@ -350,12 +351,15 @@ export function Details() {
         {t.research && ["PAUSED", "BUDGET_EXCEEDED"].includes(t.state) && (
           <button onClick={() => run("resume")}>Resume</button>
         )}
+        {t.world && (
+          <button onClick={() => go("World Models")}>View study</button>
+        )}
         {t.benchmark && (
           <button onClick={() => go("Simulation Lab", t.id)}>
             Inspect benchmark
           </button>
         )}
-        {!done && !t.standalone && !t.research && !t.benchmark && (
+        {!done && !t.standalone && !t.research && !t.world && !t.benchmark && (
           <>
             {running(t) ? (
               <button onClick={() => run("pause")}>
@@ -396,7 +400,7 @@ export function Details() {
         {!done && t.state !== "FAILED" && (
           <button onClick={() => run("cancel")}>Cancel task</button>
         )}
-        {!t.research && (
+        {!t.research && !t.world && (
           <button onClick={() => go("Conversations", t.id)}>
             Conversation
           </button>

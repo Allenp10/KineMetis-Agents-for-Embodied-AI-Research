@@ -15,6 +15,7 @@ from . import (
     research,
     scheduler,
     tools,
+    world_study,
 )
 from .lifecycle import DONE, STOP
 from .messages import Action, Plan, Review
@@ -64,9 +65,13 @@ class Engine:
                     if t["state"] in DONE:
                         t["active"] = False
                     self.s.put("task", t)
-            if (t["active"] or (t.get("benchmark") and t["state"] == "RUNNING")) and t[
-                "state"
-            ] not in DONE:
+            if t.get("world") and t["active"] and t["state"] not in STOP:
+                if not world_study.recover(self, t):
+                    t["active"] = False
+                    self.move(t, "WAITING_FOR_HUMAN", "recovery")
+            elif (
+                t["active"] or (t.get("benchmark") and t["state"] == "RUNNING")
+            ) and t["state"] not in DONE:
                 t.update(
                     active=False,
                     gate="Uncertain operation. Inspect the workspace before retrying.",
@@ -79,7 +84,7 @@ class Engine:
     def recall(self, t, role):
         return memory.recall(self.s, t, role)
 
-    def create(self, o, *, standalone=False, research=None, benchmark=None):
+    def create(self, o, *, standalone=False, research=None, benchmark=None, world=None):
         if any(
             i not in self.s.tasks
             for i in o.dependencies + ([o.parent] if o.parent else [])
@@ -104,6 +109,8 @@ class Engine:
         )
         if research is not None:
             t.update(research=research, state="PLANNING")
+        if world is not None:
+            t.update(world=world, state="PLANNING")
         if benchmark is not None:
             t.update(benchmark={**benchmark, "session": self.s.session}, state="QUEUED")
         self.s.log(
@@ -138,10 +145,16 @@ class Engine:
         if t["state"] in STOP:
             return
         mode = t.get("benchmark", {}).get("config", {}).get("mode")
-        if mode in ("libero", "probe", "reach"):
+        working = t.get("world", {}).get("phase") == "Work"
+        if working or mode in ("libero", "probe", "reach"):
             # These record their own spans after checking capacity and approval.
             return await self._step(t)
-        kind = mode or t.get("research", {}).get("phase") or t["state"]
+        kind = (
+            mode
+            or t.get("research", {}).get("phase")
+            or t.get("world", {}).get("phase")
+            or t["state"]
+        )
         with self.meter.track(t, kind):
             return await self._step(t)
 
@@ -155,6 +168,8 @@ class Engine:
                 await arm_study.tick(self, t)
             elif t.get("benchmark"):
                 await benchmarks.tick(self, t)
+            elif t.get("world"):
+                await world_study.tick(self, t)
             elif t.get("research"):
                 await research.tick(self, t)
             elif st == "CREATED":

@@ -105,6 +105,34 @@ const assert = require("node:assert/strict");
       );
       await p.screenshot({ path: ".test-world-mobile.png", fullPage: true });
       await p.setViewportSize({ width: 1440, height: 980 });
+      if (d.world_study.practice) {
+        await button("Run a practice study");
+        const study = p.getByLabel("Agent-run studies");
+        await p
+          .getByText(/training on real actions, seed 0 \(/)
+          .first()
+          .waitFor({ timeout: 90000 });
+        await p.screenshot({ path: ".test-study-running.png" });
+        await study
+          .getByRole("button", { name: "Verify & export study" })
+          .waitFor({ timeout: 600000 });
+        await study.getByText(/Every recording is made up/).waitFor();
+        assert.equal(await study.locator("tbody tr").count(), 4);
+        const file = p.waitForEvent("download", { timeout: 20000 });
+        await button("Verify & export study");
+        assert.match((await file).suggestedFilename(), /^world-\w+\.zip$/);
+        await p.screenshot({ path: ".test-study-done.png", fullPage: true });
+        await p.setViewportSize({ width: 390, height: 844 });
+        assert.equal(
+          await p.evaluate(() => document.documentElement.scrollWidth),
+          390,
+        );
+        await p.screenshot({ path: ".test-study-mobile.png" });
+        await p.setViewportSize({ width: 1440, height: 980 });
+        await button("Full report and history");
+        await p.locator(".modal .COMPLETED").waitFor({ timeout: 5000 });
+        await button("Close");
+      } else await p.getByText(/To run studies, set up/).waitFor();
       await button("New task");
       await p
         .locator("textarea[name=objective]")

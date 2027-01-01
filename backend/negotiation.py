@@ -72,8 +72,12 @@ def fingerprint(r):
     ).hexdigest()
 
 
+def study_of(t):
+    return t.get("research") or t["world"]
+
+
 def record(e, t, phase, result):
-    r = t["research"]
+    r = study_of(t)
     role, kind = PHASES[phase]
     msg = kind.model_validate(result)
     thread = r.setdefault("negotiation", dict(turns=[], status="open"))
@@ -138,7 +142,7 @@ def record(e, t, phase, result):
 
 
 def verify(e, t):
-    r = t["research"]
+    r = study_of(t)
     for study in [*r.get("previous", []), r]:
         if study["config"].get("negotiate", False) != r.get(
             "original", r["config"]

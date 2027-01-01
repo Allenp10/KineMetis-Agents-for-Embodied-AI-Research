@@ -22,7 +22,9 @@ def terminate(pid):
         pass
 
 
-async def run(e, t, argv, emit=None, internal=False, timeout=None, cid=None):
+async def run(
+    e, t, argv, emit=None, internal=False, timeout=None, cid=None, memory=None
+):
     root = e.s.folder(t)
     cfg = e.config
     cid = cid or t["call"]
@@ -127,7 +129,7 @@ async def run(e, t, argv, emit=None, internal=False, timeout=None, cid=None):
             text = clean(pending[:end].decode(errors="replace"))
             pending = pending[end:]
             output[key] = (output[key] + text)[-12000:]
-            if not t.get("benchmark"):
+            if not (t.get("benchmark") or t.get("world")):
                 e.s.log(t, "worker", key, text, correlation=cid)
             if emit:
                 emit(text, key)
@@ -141,7 +143,7 @@ async def run(e, t, argv, emit=None, internal=False, timeout=None, cid=None):
                 mem = sum(
                     x.memory_info().rss for x in [proc] + proc.children(recursive=True)
                 )
-                if mem > cfg["memory_mb"] * 1048576:
+                if mem > (memory or cfg["memory_mb"]) * 1048576:
                     raise MemoryError
             except psutil.Error:
                 pass

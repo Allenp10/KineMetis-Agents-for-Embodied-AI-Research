@@ -1,6 +1,6 @@
 """Operator commands and controller-side checks of supervisor decisions."""
 
-from . import tools, verification
+from . import tools, verification, world_study
 from .messages import Review
 from .store import clean
 
@@ -12,6 +12,13 @@ def control(engine, t, cmd, msg=""):
     st = t["state"]
     if t.get("benchmark") and cmd != "cancel":
         raise ValueError("Fixed benchmarks only support cancellation")
+    if t.get("world"):
+        if cmd == "retry":
+            if not world_study.control(engine, t, cmd):
+                raise ValueError("This step cannot be retried")
+            return engine.s.log(t, "human", "instruction", cmd)
+        if cmd not in ("pause", "resume", "cancel"):
+            raise ValueError("World model studies are fixed after launch")
     if t.get("research") and cmd not in ("pause", "resume", "cancel"):
         raise ValueError("Research protocols are fixed after launch")
     if cmd == "instruct" and isinstance(msg, str) and len(msg) <= 6000 and msg.strip():
