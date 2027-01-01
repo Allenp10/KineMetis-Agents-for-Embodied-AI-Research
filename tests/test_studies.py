@@ -45,6 +45,7 @@ def test_study_queue_and_recovery(tmp_path):
     asyncio.run(exercise())
     summary = studies.summaries(e)[0]
     assert summary["scored"] == 2
+    assert summary["best_mean"] >= summary["mean"]
     assert summary["runs"][-1]["state"] == "CANCELLED"
     assert not e.s.all("usage")
     assert all(t["state"] in ("CANCELLED", "COMPLETED") for t in e.s.tasks.values())

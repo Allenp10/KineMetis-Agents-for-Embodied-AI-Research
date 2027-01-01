@@ -1,0 +1,79 @@
+# Operator CLI and MCP gateway
+
+Use a running KineMetis controller. The CLI and gateway send authenticated loopback requests to its single scheduler. On a checkout that predates MCP, install the updated requirements in the project environment, rebuild the dashboard and restart the controller when it is idle. The Windows launcher below works from the project root. On Linux or macOS replace `.\kinemetis.cmd` with `.venv/bin/python -I scripts/kinemetis.py`. The Python package also declares a `kinemetis` console entry point for editable installs.
+
+The client reads the existing operator token from the data directory. It never creates a token. The default is `.data` on port 8765. For another instance, put `--data-dir PATH --port NUMBER` before the subcommand. Choose the same trusted directory and loopback port as your controller. The client honors an exported DATA_DIR. It does not load the project .env.
+
+## Inspect or set limits
+
+All commands return JSON. For the internal worker role the CLI accepts either `engineer` or `worker`. To inspect current spending without changing it, use
+
+```powershell
+.\kinemetis.cmd budget status
+.\kinemetis.cmd budget audit --limit 20
+```
+
+These example commands change limits in the selected project. They do not start work or authorize paid calls.
+
+```powershell
+.\kinemetis.cmd budget set --project-usd 20 --project-tokens 1000000 --daily-usd 5 --daily-tokens 200000
+.\kinemetis.cmd budget agent engineer --usd 12 --tokens 600000
+.\kinemetis.cmd budget agent supervisor --usd 8 --tokens 400000
+```
+
+Use `budget agent engineer --clear` or `budget set --clear-daily` to remove both optional caps for that scope. An omitted dimension is unchanged. Zero dollars blocks positive estimated charges. Zero agent tokens blocks model calls for that role. Each cap is independent. An agent cap applies across all tasks and model changes in this project. It does not reserve money exclusively for that agent.
+
+For a task use `budget status --task TASK_ID`. For a paused, budget-blocked or human-waiting model task, use `budget task TASK_ID --usd 2 --tokens 50000`. Changing limits never resumes work. Inspect the blocked step and explicitly resume through Tasks. A blocked or interrupted action still requires its usual review. Simulation rollout limits stay fixed.
+
+**Usage & costs** shows used, reserved, limit and remaining amounts. Blank optional limits inherit the other constraints. A request must fit the task, project, UTC day and agent limits. The controller counts in-flight reservations, checks each model retry and warns at 80%. A daily cap uses recorded usage since midnight UTC. Open reservations still count across midnight. Normal charges use completion time and recovered reservations use their recorded timestamp. Decreasing a limit cannot recall a request already sent. The ledger uses configured prices and estimates. Compare it to provider invoices. A provider may report usage above the estimate.
+
+## Compute accounting
+
+Use **Usage & costs → Compute usage** or `budget compute` for project totals. Filter by task with `budget compute --task TASK_ID`. The optional `--limit` sets the number of recent intervals shown. Totals cover all measured intervals in the selected scope.
+
+- Wall time sums active scheduler steps, including model and tool waits, and experiment execution. It excludes idle time between steps, operator waits and queued time. Concurrent tasks contribute separately.
+- GPU hours measure occupancy of KineMetis's managed LIBERO GPU 0 slot, including preparation, evaluation and cleanup. Readiness probes, CPU studies, external model services and arbitrary commands receive no GPU attribution. Device samples show all GPU 0 activity during the slot. Missing samples mean utilization is unknown.
+- A restart closes interrupted intervals at the last saved duration. The interval after the last checkpoint can be missing. Prior tasks have no retroactive measurements. These counters are for accounting. They do not terminate jobs or allocate money.
+
+## Run a study
+
+```powershell
+.\kinemetis.cmd research run --protocol grid
+.\kinemetis.cmd research run --negotiate --panel --rates 0.7 --replicate
+.\kinemetis.cmd research run --protocol reach --seed 20261230 --rollouts 312
+```
+
+Use `research status TASK_ID` with the returned ID. These examples run offline. The reach protocol requires the CPU simulation environment. The grid protocol accepts `--configured` to use the saved model pair, plus an optional token ceiling with `--tokens`. A positive USD allowance also requires both `--budget-usd` and explicit `--allow-paid`. Hosted access, pricing and key checks still apply.
+
+## Connect MCP
+
+Generate a local configuration for your MCP host or inspect available tools with the bundled client.
+
+```powershell
+.\kinemetis.cmd mcp config
+.\kinemetis.cmd mcp list
+.\kinemetis.cmd mcp call budget_status
+.\kinemetis.cmd mcp call list_tasks
+```
+
+The first command prints a JSON `mcpServers` entry containing absolute paths and no credentials. Merge that entry into a compatible trusted host. The host launches `mcp serve` over stdio. No public listener is added. The bundled client launches only this project's gateway. For a different role add `--role engineer` to the MCP subcommand.
+
+| Tool | Access | Returned information |
+| --- | --- | --- |
+| `compute_status` | Both roles | Active wall time, GPU slot time and recent intervals |
+| `budget_status` | Both roles | Project, day and role balances |
+| `list_tasks` | Both roles | Latest 25 IDs, states, costs and available study metrics |
+| `task_status` | Both roles | One task by `task_id`. CLI uses `--task-id` |
+| `run_study` | Explicit engineer grant | One offline study, no tool arguments |
+
+Both roles start read-only. To preauthorize **one** fixed offline study, generate an engineer configuration with a unique grant label. Choose `grid` or `reach`. The following example prints configuration only.
+
+```powershell
+.\kinemetis.cmd mcp config --role engineer --allow-study grid --grant-id lab-grid-001
+```
+
+The host can now invoke `run_study` with an empty object. A grant label is a nonsecret identifier. Authority comes from trusted launch options and local operator access. Grant labels are unique across both protocols within a project. The scheduler consumes the grant before dispatch. Reuse fails even after restart. If a submission is interrupted, inspect task history before issuing another grant.
+
+The gateway never exposes budget changes, tool approvals, shell commands, arbitrary files, model configuration, raw reports, paid calls or physical controls. The internal worker and supervisor retain their typed plan, action and review protocol. An MCP host with separate shell access to the operator account could independently use the operator CLI. Only grant those privileges to a trusted operator. Keep credentials out of MCP configuration.
+
+See the [official Python SDK](https://github.com/modelcontextprotocol/python-sdk) and [MCP tools specification](https://modelcontextprotocol.io/specification/2025-06-18/server/tools) for client integration.

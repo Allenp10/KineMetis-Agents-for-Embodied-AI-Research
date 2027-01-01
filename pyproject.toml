@@ -9,7 +9,9 @@ version="0.1.0"
 license="Apache-2.0"
 license-files=["LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md"]
 requires-python=">=3.11"
-dependencies=["fastapi>=0.115,<1","uvicorn>=0.34,<1","httpx>=0.28,<1","pydantic>=2.10,<3","psutil>=6","pypdf>=5","python-dotenv>=1"]
+dependencies=["fastapi>=0.115,<1","uvicorn>=0.34,<1","httpx>=0.28,<1","pydantic>=2.10,<3","psutil>=6","pypdf>=5","python-dotenv>=1","mcp==1.30.0"]
+[project.scripts]
+kinemetis="backend.cli:main"
 [project.optional-dependencies]
 dev=["pytest>=8","ruff>=0.11"]
 rl=["gymnasium[classic-control]","torch","stable-baselines3"]

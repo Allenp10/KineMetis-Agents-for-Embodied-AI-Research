@@ -22,6 +22,7 @@ def rl_available() -> bool:
 
 async def capabilities():
     models = []
+    contexts = {}
     reachable = False
     try:
         async with httpx.AsyncClient(timeout=2, trust_env=False) as client:
@@ -35,6 +36,14 @@ async def capabilities():
                 and not x.get("remote_host")
             ]
             reachable = True
+            running = await client.get("http://127.0.0.1:11434/api/ps")
+            running.raise_for_status()
+            contexts = {
+                item["name"]: item["context_length"]
+                for item in running.json()["models"]
+                if item.get("name") in models
+                and isinstance(item.get("context_length"), int)
+            }
     except (httpx.HTTPError, KeyError, ValueError, TypeError, AttributeError):
         pass
     return clean(
@@ -45,6 +54,7 @@ async def capabilities():
             cartpole=rl_available(),
             ollama=reachable,
             models=models,
+            contexts=contexts,
             openai=bool(os.getenv("OPENAI_API_KEY")),
             deepseek=bool(os.getenv("DEEPSEEK_API_KEY")),
         )

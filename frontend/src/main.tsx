@@ -20,6 +20,9 @@ import {
   ShieldCheck,
   Radio,
   ChevronsUpDown,
+  Microscope,
+  Orbit,
+  Archive,
 } from "lucide-react";
 import { api, C, Obj } from "./lib";
 import { Overview, Agents, Usage } from "./Overview";
@@ -34,12 +37,17 @@ import {
   Experiments,
 } from "./Pages";
 import "./theme.css";
+import { Research } from "./pages/Research";
+import { Simulation, Registry } from "./pages/Simulation";
 const menu: Record<string, any> = {
   Overview: LayoutDashboard,
   Agents: Bot,
   Tasks: Layers3,
   Conversations: MessagesSquare,
   History: History,
+  "Research Center": Microscope,
+  "Simulation Lab": Orbit,
+  "Model Registry": Archive,
   "Usage & costs": ChartNoAxesCombined,
   Experiments: FlaskConical,
   "Code & artifacts": FolderCode,
@@ -205,7 +213,7 @@ function App() {
             <small>Workspace</small>
             {Object.keys(menu).slice(0, 5).map(button)}
             <small>Research</small>
-            {Object.keys(menu).slice(5, 9).map(button)}
+            {Object.keys(menu).slice(5, -1).map(button)}
           </nav>
           <div className="bottom">
             {button("Settings")}
@@ -250,6 +258,17 @@ function App() {
             </button>
           </header>
           <main>
+            {data.research_version !== 2 && (
+              <section className="pad">
+                <h2>Controller restart needed</h2>
+                <p>
+                  This dashboard is newer than the running controller. Finish or
+                  pause active work, stop the old process, then relaunch
+                  KineMetis and refresh to use research rounds and API
+                  connections.
+                </p>
+              </section>
+            )}
             <div className="row title">
               <h1>{page === "Overview" ? "Mission control" : page}</h1>
               <div className="grow" />
@@ -264,6 +283,12 @@ function App() {
               <Agents />
             ) : page === "Tasks" ? (
               <Tasks />
+            ) : page === "Research Center" ? (
+              <Research />
+            ) : page === "Simulation Lab" ? (
+              <Simulation />
+            ) : page === "Model Registry" ? (
+              <Registry />
             ) : page === "Usage & costs" ? (
               <Usage />
             ) : page === "Experiments" ? (
@@ -319,7 +344,10 @@ function App() {
                 <p>Loading task…</p>
               )
             ) : (
-              <TaskForm editing={panel === "Edit task"} />
+              <TaskForm
+                editing={panel === "Edit task"}
+                experiment={panel === "New experiment"}
+              />
             )}
           </section>
         </div>

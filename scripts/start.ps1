@@ -1,4 +1,4 @@
-param([int]$Port=8765,[switch]$Rebuild,[switch]$WithOllama)
+param([int]$Port=8765,[switch]$Rebuild,[switch]$WithOllama,[switch]$AllowHosted,[switch]$AllowLibero)
 $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath (Split-Path -Parent $PSScriptRoot)
 function Confirm-CommandExit {
@@ -45,5 +45,14 @@ if ($Rebuild -or -not (Test-Path 'frontend\dist\index.html') -or -not (Test-Path
 if ($WithOllama) { & .\scripts\start-ollama.ps1 }
 Write-Host "Open http://127.0.0.1:$Port"
 Write-Host "Sign in as operator with the password from DATA_DIR/.operator-token (default .data)."
-& $python -m uvicorn backend.main:app --host 127.0.0.1 --port $Port --no-access-log
-Confirm-CommandExit
+$oldHosted = $env:KINEMETIS_ALLOW_HOSTED
+$oldLibero = $env:KINEMETIS_ALLOW_LIBERO
+try {
+    if ($AllowHosted) { $env:KINEMETIS_ALLOW_HOSTED = '1' }
+    if ($AllowLibero) { $env:KINEMETIS_ALLOW_LIBERO = '1' }
+    & $python -m uvicorn backend.main:app --host 127.0.0.1 --port $Port --no-access-log
+    Confirm-CommandExit
+} finally {
+    $env:KINEMETIS_ALLOW_HOSTED = $oldHosted
+    $env:KINEMETIS_ALLOW_LIBERO = $oldLibero
+}

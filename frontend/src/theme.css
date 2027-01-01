@@ -803,6 +803,81 @@ article summary {
 .compact nav {
   margin-top: 20px;
 }
+.arm {
+  width: 100%;
+  max-height: 355px;
+  margin-top: 16px;
+  background: #0d101a;
+  border-radius: 12px;
+}
+.research-banner {
+  background: linear-gradient(112deg, #1e1c36, #131924 75%);
+  border-color: #3d355a;
+}
+.stagebar,
+.scores {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 16px;
+}
+.stagebar span {
+  flex: 1 0 72px;
+  border-top: 3px solid #393e50;
+  padding: 8px 4px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.stagebar .now {
+  color: var(--purple);
+  border-color: var(--purple);
+}
+.stagebar .past {
+  color: var(--green);
+  border-color: var(--green);
+}
+.scores div {
+  flex: 1;
+  font-size: 12px;
+  color: #b2b9d2;
+}
+.scores strong {
+  display: block;
+  font-size: clamp(20px, 2vw, 28px);
+  color: var(--fg);
+}
+.scores div:last-child strong {
+  color: var(--cyan);
+}
+.measure {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+.measure td,
+.measure th {
+  border-bottom: 1px solid var(--line);
+  padding: 9px 6px;
+  text-align: right;
+  font-size: 13px;
+}
+.measure th {
+  color: #adb5cc;
+  font-weight: 500;
+}
+.measure td:nth-child(2),
+.measure th:nth-child(2) {
+  text-align: left;
+}
+.replay > svg {
+  display: block;
+  width: min(100%, 245px);
+  margin: 18px auto;
+}
+.replay input {
+  accent-color: var(--cyan);
+  padding: 0;
+}
 @media (max-width: 1180px) {
   .app {
     --rail: 74px;
@@ -955,4 +1030,40 @@ article summary {
   .board {
     grid-template-columns: 1fr;
   }
+}
+.effects {
+  padding: 12px 0;
+  max-width: 800px;
+}
+.effect-row {
+  display: grid;
+  grid-template-columns: minmax(62px, 100px) minmax(72px, 1fr) 62px;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 0;
+  font-size: 12px;
+}
+.effect-row strong {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.effect-track {
+  position: relative;
+  height: 32px;
+  border-radius: 4px;
+  background: linear-gradient(
+    90deg,
+    #a586ff12 49.7%,
+    #8d98b9 50%,
+    #52e3dd12 50.3%
+  );
+}
+.effect-track span {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  width: 8px;
+  height: 8px;
+  background: #fff;
+  border: 1px solid #17192a;
+  border-radius: 50%;
 }

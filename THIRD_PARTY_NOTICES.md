@@ -23,10 +23,14 @@ The repository contains dependency declarations and installation instructions. T
 
 | License | Packages |
 | --- | --- |
+| MIT | mcp, attrs, httpx-sse, jsonschema, jsonschema-specifications, pydantic-settings, PyJWT, referencing, rpds-py |
+| MIT-0 | cffi |
+| Apache-2.0 OR BSD-3-Clause | cryptography |
+| PSF | pywin32 (Windows) |
 | MIT | annotated-doc, annotated-types, anyio, fastapi, h11, iniconfig, pluggy, pydantic, pydantic_core, pytest, ruff, typing-inspection |
-| BSD-3-Clause | click, colorama, httpcore, httpx, idna, psutil, pypdf, python-dotenv, starlette, uvicorn |
+| BSD-3-Clause | pycparser, sse-starlette, click, colorama, httpcore, httpx, idna, psutil, pypdf, python-dotenv, starlette, uvicorn |
 | BSD-2-Clause | Pygments |
-| Apache-2.0 | opentelemetry-api |
+| Apache-2.0 | python-multipart, opentelemetry-api |
 | Apache-2.0 OR BSD-2-Clause | packaging |
 | PSF-2.0 | typing_extensions |
 | MPL-2.0 | [certifi](https://github.com/certifi/python-certifi) and its Mozilla certificate bundle |

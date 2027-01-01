@@ -39,4 +39,7 @@ __pycache__/
 .test*/
 .test-*.png
 .venv-rl/
+.venv-sim/
+.libero/
 .local/
+/research-results/

@@ -1,0 +1,7 @@
+{
+  "lerobot/smolvla_libero": "1611e7bf8e0769ca05e39c7604fdee32a96dd82d",
+  "HuggingFaceTB/SmolVLM2-500M-Video-Instruct": "4cde9d208e19519c36917aa170fffc7e381aa0ad",
+  "policy_sha256": "9a9f6413e42c0f332fccbce9a0dc796af2790f82cf002f791cdbf7e01e1afca8",
+  "config_sha256": "44ad85cc2dd848a2bfa57fbc827bf28947dd0b9fe77f2676ff69c688bc259084",
+  "lerobot/libero-assets": "0b3ea86be5fe169d0fd036ae63d1070ec09e90f6"
+}

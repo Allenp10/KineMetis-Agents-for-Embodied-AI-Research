@@ -44,7 +44,7 @@ const assert = require("node:assert/strict");
       ]) {
         const r = await p.request.post(base + "/api/tasks", {
           headers: { "X-Control": "1" },
-          data: { objective, demo },
+          data: { objective, demo, negotiate: demo === "revision" },
         });
         assert.equal(r.status(), 200);
         ids.push((await r.json()).id);
@@ -60,6 +60,11 @@ const assert = require("node:assert/strict");
       assert.ok(
         await completed(),
         "Demo tasks did not complete within 50 seconds",
+      );
+      assert.equal(
+        (await state()).tasks.find((t) => t.id === ids[1]).exchanges[0].ruling
+          .decision,
+        "adopt",
       );
     }
     if (process.argv.includes("--exercise")) {
@@ -97,6 +102,165 @@ const assert = require("node:assert/strict");
         .first()
         .waitFor({ timeout: 30000 });
       await p.screenshot({ path: ".test-study.png" });
+      await button("Research Center");
+      await button("Run one round");
+      await p.getByText("Verified comparison").waitFor({ timeout: 20000 });
+      await button("Prepare fresh seeds");
+      assert.equal(
+        await p.locator('input[name="seeds"]').inputValue(),
+        "34, 35, 36",
+      );
+      await button("Close setup");
+      await p.getByRole("slider").fill("3");
+      await p.screenshot({ path: ".test-research.png", fullPage: true });
+      await p.setViewportSize({ width: 390, height: 844 });
+      assert.equal(
+        await p.evaluate(() => document.documentElement.scrollWidth),
+        390,
+      );
+      await p.setViewportSize({ width: 1440, height: 980 });
+      await button("New experiment");
+      await p
+        .getByLabel("Minimum final evaluation", { exact: false })
+        .fill("11");
+      await button("Create task");
+      await p.locator(".modal .COMPLETED").waitFor({ timeout: 20000 });
+      await p
+        .getByText(/Required experiment · grid · Independent replay/)
+        .first()
+        .waitFor({ timeout: 4000 });
+      await button("Close");
+      await button("Research Center");
+      if (await p.getByText("New comparison", { exact: true }).isVisible())
+        await button("New comparison");
+      await p.locator('input[name="seeds"]').fill("7");
+      await p
+        .getByText("Automate follow-up rounds and specialist reviews")
+        .click();
+      await p.locator('input[name="rates"]').fill("0.7");
+      await p.locator('input[name="replicate"]').check();
+      await p.locator('input[name="panel"]').check();
+      await p.locator('input[name="negotiate"]').check();
+      await button("Run 3 rounds");
+      await p.getByText(/Fresh-seed confirmation/).waitFor({ timeout: 30000 });
+      await p
+        .getByText("Statistical audit", { exact: true })
+        .waitFor({ timeout: 10000 });
+      await p
+        .getByText("Repeat this pair", { exact: true })
+        .waitFor({ timeout: 10000 });
+      await p
+        .getByText("Evidence negotiation", { exact: true })
+        .last()
+        .waitFor({ timeout: 5000 });
+      await p.screenshot({ path: ".test-confirmation.png", fullPage: true });
+      const bundle = p.waitForEvent("download", { timeout: 10000 });
+      await button("Verify & export ZIP");
+      assert.match((await bundle).suggestedFilename(), /^research-\w+\.zip$/);
+      await button("Model Registry");
+      await p.locator("main details summary").first().click({ timeout: 8000 });
+      const download = p.waitForEvent("download", { timeout: 8000 });
+      await button("Verify & download");
+      assert.match((await download).suggestedFilename(), /^q-\d+\.json$/);
+      await button("Simulation Lab");
+      if (d.simulation?.reach) {
+        await button("Run reach benchmark");
+        await p.getByText("Kinematics checked").waitFor({ timeout: 20000 });
+        await p.getByLabel("Simulation time").fill("24");
+        const files = p.waitForEvent("download", { timeout: 10000 });
+        await button("Verify & export simulation");
+        assert.match(
+          (await files).suggestedFilename(),
+          /^simulation-\w+\.zip$/,
+        );
+        await p.screenshot({ path: ".test-simulation.png", fullPage: true });
+        await p.setViewportSize({ width: 390, height: 844 });
+        assert.equal(
+          await p.evaluate(() => document.documentElement.scrollWidth),
+          390,
+        );
+        await p.setViewportSize({ width: 1440, height: 980 });
+      }
+      if (d.simulation?.reach_study) {
+        await button("Run adaptive study");
+        await p
+          .getByText("Reproduce this study", { exact: true })
+          .waitFor({ timeout: 90000 });
+        await p
+          .getByText("Reduction in mean tip error", { exact: true })
+          .waitFor({ timeout: 5000 });
+        const downloadStudy = p.waitForEvent("download", { timeout: 15000 });
+        await button("Verify & export simulation");
+        assert.match(
+          (await downloadStudy).suggestedFilename(),
+          /^simulation-\w+\.zip$/,
+        );
+        await p.screenshot({ path: ".test-adaptive.png", fullPage: true });
+        await p.setViewportSize({ width: 390, height: 844 });
+        assert.equal(
+          await p.evaluate(() => document.documentElement.scrollWidth),
+          390,
+        );
+        await p.setViewportSize({ width: 1440, height: 980 });
+      }
+      await button("Memory");
+      await p.getByLabel("Search notes").fill("alternate-start");
+      await p.getByLabel("Memory source").selectOption("task");
+      await p
+        .locator("main .tile")
+        .filter({ hasText: /alternate-start/ })
+        .first()
+        .click({ timeout: 5000 });
+      await button("Add linked note");
+      await p
+        .getByLabel("Note text")
+        .fill("Review these training seeds again.");
+      await button("Save note");
+      await p
+        .getByText("Edit memory", { exact: true })
+        .waitFor({ timeout: 5000 });
+      await p.getByLabel("Memory source").selectOption("operator");
+      await p
+        .locator("main .tile")
+        .filter({ hasText: /Review these training seeds/ })
+        .waitFor({ timeout: 5000 });
+      await p.getByRole("button", { name: /View source task/ }).click();
+      await p.locator(".modal").waitFor({ timeout: 5000 });
+      await button("Close");
+      await p.route("**/api/runtime", (route) =>
+        route.fulfill({ json: { models: [], hosted_enabled: true } }),
+      );
+      await p.route("**/api/providers/*/models", (route) =>
+        route.fulfill({
+          json: {
+            models: route.request().url().includes("openai")
+              ? ["gpt-6.3-astra", "another-model"]
+              : ["deepseek-v4-pro"],
+            session: true,
+          },
+        }),
+      );
+      await button("Settings");
+      for (const [label, role, model] of [
+        ["OpenAI", "worker", "gpt-6.3-astra"],
+        ["DeepSeek", "supervisor", "deepseek-v4-pro"],
+      ]) {
+        await p.getByLabel(label + " API key").fill("fixture-only");
+        await button("Load " + label + " models");
+        await p
+          .getByRole("dialog")
+          .getByRole("button", { name: new RegExp(model) })
+          .click();
+        assert.equal(
+          await p.getByLabel(role + " model", { exact: true }).inputValue(),
+          model,
+        );
+        assert.equal(await p.getByLabel(label + " API key").inputValue(), "");
+      }
+      await p.screenshot({ path: ".test-pair.png", fullPage: true });
+      await p.unroute("**/api/runtime");
+      await p.unroute("**/api/providers/*/models");
+      await button("Overview");
       await button("Settings");
       await p
         .getByText(/CartPole PPO/)
@@ -126,6 +290,22 @@ const assert = require("node:assert/strict");
         await p
           .locator('aside button[title="' + title + '"]')
           .click({ timeout: 5000 });
+        if (title === "Usage & costs") {
+          await p
+            .getByText("Compute usage", { exact: true })
+            .waitFor({ timeout: 5000 });
+          await p.getByLabel("Compute task").selectOption({ index: 1 });
+          await p
+            .getByText("GPU 0 slot time", { exact: true })
+            .waitFor({ timeout: 5000 });
+          await p
+            .getByText("Spending limits", { exact: true })
+            .waitFor({ timeout: 5000 });
+          await p
+            .getByText("Today (UTC)", { exact: true })
+            .first()
+            .waitFor({ timeout: 5000 });
+        }
         await p.waitForTimeout(200);
       }
     }

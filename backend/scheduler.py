@@ -3,26 +3,36 @@
 import asyncio
 import time
 
-from . import studies
+from . import benchmarks, studies
 from .lifecycle import STOP
 
 
 async def run(engine):
     try:
         while True:
+            engine.meter.checkpoint(engine.health)
             studies.dispatch(engine)
             if time.time() - engine.last_watch > 10:
                 engine.last_watch = time.time()
                 for t in engine.s.tasks.values():
                     if t["state"] in STOP:
                         continue
-                    if time.time() - t["updated"] > 120 and not t.get("stalled"):
+                    current = t.get("benchmark", {})
+                    loading = (
+                        t["active"]
+                        and current.get("phase") == benchmarks.STAGES["imports"]
+                    )
+                    if time.time() - t["updated"] > (
+                        600 if loading else 120
+                    ) and not t.get("stalled"):
                         t["stalled"] = True
                         engine.s.log(
                             t,
                             "system",
                             "warning",
-                            "No progress for two minutes. Inspect dependencies and running processes.",
+                            "LeRobot has been loading for ten minutes. Inspect the running process."
+                            if loading
+                            else "No progress for two minutes. Inspect dependencies and running processes.",
                         )
                     if t["active"] or t.get("experiment"):
                         role = (
@@ -69,6 +79,11 @@ async def run(engine):
                     )
                     t.pop("experiment")
                     engine.s.log(t, "worker", "metrics", record["state"])
+                if t.get("benchmark", {}).get("config", {}).get("mode") == "libero":
+                    if t["benchmark"].get("session") == engine.s.session and t[
+                        "benchmark"
+                    ]["phase"] == benchmarks.gpu_reason(engine):
+                        continue
                 job = asyncio.create_task(engine.tick(t))
                 engine.jobs[k] = job
                 job.add_done_callback(lambda _, key=k: engine.jobs.pop(key, None))

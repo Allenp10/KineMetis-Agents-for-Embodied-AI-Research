@@ -2,6 +2,7 @@
 
 import argparse
 import json
+from copy import deepcopy
 from pathlib import Path
 from statistics import mean, pstdev
 
@@ -10,6 +11,25 @@ import torch
 from stable_baselines3 import PPO
 from stable_baselines3.common.evaluation import evaluate_policy
 from stable_baselines3.common.monitor import Monitor
+
+
+def evaluate_resets(model, seeds):
+    scores = []
+    test = gym.make("CartPole-v1")
+    try:
+        for seed in seeds:
+            obs, _ = test.reset(seed=seed)
+            total = 0
+            while True:
+                action, _ = model.predict(obs, deterministic=True)
+                obs, reward, terminated, truncated, _ = test.step(int(action.item()))
+                total += int(reward)
+                if terminated or truncated:
+                    break
+            scores.append(total)
+    finally:
+        test.close()
+    return scores
 
 
 def run(seed, rounds):
@@ -21,6 +41,7 @@ def run(seed, rounds):
     path = Path(f"ppo-{seed}")
     path.mkdir(exist_ok=True)
     history = []
+    best = None
     for i in range(rounds):
         model.learn(total_timesteps=2048, reset_num_timesteps=False)
         scores = []
@@ -50,6 +71,20 @@ def run(seed, rounds):
             regression=bool(history and history[-1]["evaluation"] - mean(scores) > 50),
         )
         history.append(metric)
+        if best is None or metric["evaluation"] > best["evaluation"]:
+            best = metric
+            selected = deepcopy(model.policy.state_dict())
+        if i == rounds - 1:
+            # Reserve a common block above all permitted training and validation seeds.
+            seeds = list(range(2**32 - 25, 2**32))
+            final = evaluate_resets(model, seeds)
+            model.policy.load_state_dict(selected)
+            metric["holdout"] = dict(
+                seeds=seeds,
+                selected_step=best["step"],
+                final=final,
+                selected=evaluate_resets(model, seeds),
+            )
         print(json.dumps(metric), flush=True)
         (path / "evaluation.json").write_text(json.dumps(history, indent=2))
     env.close()

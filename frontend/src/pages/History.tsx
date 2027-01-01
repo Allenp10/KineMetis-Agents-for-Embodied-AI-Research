@@ -3,7 +3,7 @@ import { Pause, Send } from "lucide-react";
 import { useApp, Obj, Empty, name, Code, json, SelectTask, MD } from "../lib";
 import { DownloadText, fields } from "./controls";
 export function HistoryPage() {
-  const { page, id, events, act } = useApp(),
+  const { page, id, events, act, tasks } = useApp(),
     chat = page === "Conversations";
   const [q, search] = useState(""),
     [task, set] = useState(id),
@@ -68,7 +68,12 @@ export function HistoryPage() {
         />
         <DownloadText text={json(rows)} filename="events.json" />
       </div>
-      {chat ? (
+      {chat && tasks.some((x: Obj) => x.id === task && x.research) ? (
+        <p>
+          Research protocols are fixed after launch. Use Research Center to set
+          up a follow-up.
+        </p>
+      ) : chat ? (
         <form
           className="row"
           onSubmit={async (e) => {

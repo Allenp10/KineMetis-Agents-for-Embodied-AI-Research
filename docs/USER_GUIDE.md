@@ -44,4 +44,6 @@ Build `docker build --target runner -t kinemetis-runner .` on the native host. T
 
 The fixed navigation and grid examples run in the controller environment. Remote provider requests and allowlisted research use the controller network. RESEARCH_HOSTS is empty by default. Add only trusted HTTPS domains, for example api.openalex.org for literature, and check their access requirements. No automatic redirects.
 
+For engineering revisions, select **Allow one engineer counterproposal per revision** when creating the task. The engineer can accept the requested method, cite a recent result and propose an alternative, or escalate. The supervisor can adopt the counterproposal, maintain the requested method or escalate. A counterproposal never counts as a successful test or grants permission to use a tool. Inspect the exchange in Task details or the engineering report. This option can add two model responses per revision before retries.
+
 Budget or context pauses require reviewing task and project limits before resuming. If a crash leaves an uncertain operation, inspect History, the recorded PID, files, external state and any running containers before retrying from plan. Stop orphan jobs first. An interrupted process may have completed outside the controller. A provider reservation retained after a crash is a conservative estimate. Check invoices independently.

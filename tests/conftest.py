@@ -28,6 +28,7 @@ def offline(monkeypatch):
     for name in (
         "ALLOW_HOST",
         "ALLOW_HOSTED",
+        "ALLOW_LIBERO",
         "COMPATIBLE_URL",
         "OLLAMA_URL",
         "VLLM_URL",

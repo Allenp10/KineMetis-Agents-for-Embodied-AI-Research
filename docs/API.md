@@ -7,9 +7,28 @@ The API expects a loopback Host, matching Origin when present and `X-Control: 1`
 | Method and path | Result |
 | --- | --- |
 | GET /api/state | Tasks and latest events, provider profiles, budgets, tools, memory, experiment and resource snapshots and usage rows |
-| POST /api/tasks | Create an Objective and enqueue it immediately |
+| GET /api/budget | Project, daily UTC and per-agent limits, usage and active reservations. Optional `task_id` includes task balances. |
+| GET /api/budget/compute | Measured wall and GPU slot totals, task breakdowns and recent execution intervals. Optional `task_id` and `limit` (1–200). |
+| GET /api/budget/audit | Recent limit changes, blocked requests and usage. `limit` selects 1–200 rows of each type. |
+| PATCH /api/budget | Update selected scopes `project`, `daily`, `worker`, `supervisor`. Each accepts `tokens` or `dollars`. Null removes an optional dimension outside the project scope. |
+| PATCH /api/budget/tasks/{key} | Operator update to a stopped model task. Positive `tokens` and nonnegative `dollars` are optional. No automatic resume. |
+| GET /api/gateway/tasks | Recent task summaries with no model text or files. |
+| GET /api/gateway/tasks/{key} | Look up one task summary including available numeric results. |
+| POST /api/gateway/studies | Consume one operator `grant_id` and submit fixed offline `protocol` (grid or reach). A reused grant returns 409. See [MCP permissions](MCP_CLI.md). |
+| POST /api/tasks | Create an Objective and enqueue it immediately. Optional `negotiate` enables one counterproposal per revision. |
+| POST /api/research | Start a paired simulation. An empty object uses the offline defaults. Optional `negotiate` enables a bounded challenge to each comparison. See [Research protocols](RESEARCH.md). |
+| GET /api/research/{key}/bundle | Recheck and download a completed study as ZIP. Incomplete or changed evidence returns 409. |
+| POST /api/reach-studies | Queue the five-stage adaptive MuJoCo study. Send `{}` for defaults or specify integer `seed` (0–2147483647, default 20261230) and `budget` (216–408 reaches, default 312). Requires the `simulation.reach_study` capability. Export the completed task with the benchmark bundle endpoint. |
+| POST /api/benchmarks | Submit a fixed simulation with `mode` set to `reach`, `probe` or `libero`. See [Simulation Lab](SIMULATION.md) for access and evidence checks. |
+| GET /api/benchmarks/{key}/inspection | Inspect a stopped LIBERO task for a matching runner receipt and episode record. The task stays stopped. |
+| GET /api/benchmarks/{key}/bundle | Download the checked report, evidence, runner and recorded simulation files. Missing or altered required artifacts return 409. |
+| GET /api/benchmarks/{key}/video | Return the checked MP4 for a recorded LIBERO episode. Missing recordings return 404 and changed files return 409. |
+| GET /api/policies | Retrieve up to 40 checkpoints. Filter by `mode=grid` or `mode=cartpole` and paginate with `offset`. Check `more` for another page. |
+| GET /api/policies/{key} | Return the recorded checkpoint after size and SHA-256 verification. Missing entries return 404. Missing or changed files return 409. |
+| POST /api/providers/{provider}/models | Look up OpenAI or DeepSeek IDs using an optional write-only key. A successful lookup with a supplied key sets a controller session credential. |
+| DELETE /api/providers/{provider}/key | Clear the supplied session credential. Server environment keys remain available. |
 | PUT /api/tasks/{id} | Replace editable fields while stopped. Changing the objective, criteria, scenario or assignee resets planning. The workspace remains in place. |
-| POST /api/tasks/{id}/{command} | pause, resume, cancel, retry, instruct, approve or override |
+| POST /api/tasks/{id}/{command} | pause, resume, cancel, retry, instruct, approve, revise or override. Fixed research protocols allow pause, resume and cancel. |
 | GET /api/events?after=0&task=ID | Up to 1,000 journal entries in ascending sequence. Task is optional. |
 | GET /api/live?after=0 | SSE event stream. Resume from Last-Event-ID or after. |
 | GET /api/files/{id} | Relative task file names |
@@ -18,7 +37,8 @@ The API expects a loopback Host, matching Origin when present and `X-Control: 1`
 | POST /api/experiments | Queue a fixed grid or cartpole recipe. Custom commands require the approved tool flow. |
 | POST /api/studies | Queue a shared config and 2–12 distinct training seeds. Read the studies array in state for summary statistics. |
 | POST /api/experiments/{id}/cancel | Cancel a queued run or the running process tree |
-| PUT /api/memory | Save text and scope with optional existing note ID |
+| GET /api/memory | Page through 24 notes at a time using `offset`, `q`, `scope` and `origin=all\|task\|operator`. State includes the newest page and `memory_more`. |
+| PUT /api/memory | Save `text` and `scope`. Set `id` to edit an operator note or `reference` to annotate a task summary without overwriting it. |
 | PUT /api/settings | Replace validated settings while idle. Start with the config object from state. |
 
 PowerShell example for a mock-configured server
@@ -27,10 +47,10 @@ PowerShell example for a mock-configured server
 $base = 'http://127.0.0.1:8765/api'
 $dataDir = if ($env:DATA_DIR) { $env:DATA_DIR } else { '.data' }
 $headers = @{'X-Control'='1'; 'Authorization'='Bearer ' + (Get-Content -Raw -LiteralPath (Join-Path $dataDir '.operator-token')).Trim()}
-$state = Invoke-RestMethod "$base/state"
+$state = Invoke-RestMethod "$base/state" -Headers $headers
 if ($state.config.worker.provider -ne 'mock' -or $state.config.supervisor.provider -ne 'mock') { throw 'Expected mock agents' }
 $t = Invoke-RestMethod "$base/tasks" -Method Post -Headers $headers -ContentType application/json -Body '{"objective":"Validate the route","demo":"revision"}'
-Invoke-RestMethod "$base/events?task=$($t.id)"
+Invoke-RestMethod "$base/events?task=$($t.id)" -Headers $headers
 ```
 
 For an instruction send `{"message":"Check the source of the evaluation data"}`. For approval send `{"call":"<current call ID>"}` after verifying the pending tool, its inputs and current workspace. Stale approval IDs return HTTP 409. Retry starts a fresh plan using the same workspace. Override records a human decision to complete the task. Completion by override skips further model checks.

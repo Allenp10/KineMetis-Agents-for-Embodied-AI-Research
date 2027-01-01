@@ -136,12 +136,22 @@ def summaries(e):
         rows = []
         for r in ordered:
             last = r["metrics"][-1] if r["metrics"] else {}
+            best = max(
+                (
+                    m["evaluation"]
+                    for m in r["metrics"]
+                    if m.get("checkpoint") and type(m.get("evaluation")) in (float, int)
+                ),
+                default=None,
+            )
             rows.append(
                 dict(
                     id=r["id"],
                     seed=r["config"]["seed"],
                     state=r["state"],
                     evaluation=last.get("evaluation"),
+                    best=best,
+                    holdout=r.get("holdout"),
                     success=last.get("success"),
                 )
             )
@@ -151,6 +161,8 @@ def summaries(e):
             if r["state"] == "COMPLETED" and isinstance(r["evaluation"], (float, int))
         ]
         values = [r["evaluation"] for r in scored]
+        winners = [r["best"] for r in scored if r["best"] is not None]
+        paired = [r["holdout"]["delta"] for r in scored if r["holdout"]]
         out.append(
             dict(
                 id=key,
@@ -161,6 +173,10 @@ def summaries(e):
                 scored=len(values),
                 mean=mean(values) if values else None,
                 stdev=pstdev(values) if values else None,
+                best_mean=mean(winners) if winners else None,
+                holdout=dict(count=len(paired), mean=mean(paired), stdev=pstdev(paired))
+                if paired
+                else None,
                 successes=sum(bool(r["success"]) for r in scored),
             )
         )

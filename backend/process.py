@@ -127,7 +127,8 @@ async def run(e, t, argv, emit=None, internal=False, timeout=None, cid=None):
             text = clean(pending[:end].decode(errors="replace"))
             pending = pending[end:]
             output[key] = (output[key] + text)[-12000:]
-            e.s.log(t, "worker", key, text, correlation=cid)
+            if not t.get("benchmark"):
+                e.s.log(t, "worker", key, text, correlation=cid)
             if emit:
                 emit(text, key)
             if not block:

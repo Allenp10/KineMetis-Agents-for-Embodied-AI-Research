@@ -21,8 +21,12 @@ def report(e, t, summary):
         "Agent models": sorted({r["provider"] + "/" + r["model"] for r in logs}),
         "Implementation and checks": t["results"],
         "Changed files": t["changed"],
+        "Controller verification": t.get(
+            "verification", "No numeric requirement selected"
+        ),
         "Experiments and evaluation": jobs,
         "Supervisor feedback": t.get("review", {}),
+        **({"Revision negotiation": t["exchanges"]} if t.get("exchanges") else {}),
         "Disposition": summary,
         "Limitations": "Offline scenarios validate the selected fixture only. Host checks cover recorded inputs only. "
         + str(t.get("review", {}).get("problems", [])),

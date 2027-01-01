@@ -169,6 +169,19 @@ export function Experiments() {
             · {study.successes} reached the goal · Standard deviation across
             completed seeds
           </p>
+          {study.best_mean != null && (
+            <p>
+              Mean best checkpoint score · {study.best_mean.toFixed(2)} ·
+              selected on validation
+            </p>
+          )}
+          {study.holdout && (
+            <p>
+              Held-out return difference · selected minus final ·{" "}
+              {study.holdout.mean.toFixed(2)} ± {study.holdout.stdev.toFixed(2)}{" "}
+              across {study.holdout.count} completed training seeds
+            </p>
+          )}
           <div className="actions">
             {study.runs.map((job: Obj) => (
               <button
@@ -179,7 +192,9 @@ export function Experiments() {
                   second(study.runs.find((x: Obj) => x.id !== job.id).id);
                 }}
               >
-                Seed {job.seed} <Status s={job.state} /> {job.evaluation ?? ""}
+                Seed {job.seed} <Status s={job.state} />{" "}
+                {job.evaluation != null && "Final " + job.evaluation}{" "}
+                {job.best != null && " · Best " + job.best}
               </button>
             ))}
           </div>
@@ -215,6 +230,22 @@ export function Experiments() {
                 Mean return over 25 evaluation episodes · Target 475 ·{" "}
                 {r.metrics.at(-1)?.evaluation ?? "Waiting for first checkpoint"}
               </p>
+            )}
+            {r.holdout && (
+              <section>
+                <h3>Held-out comparison</h3>
+                <p>
+                  Selected at {r.holdout.selected_step.toLocaleString()} steps ·{" "}
+                  {r.holdout.selected.toFixed(2)} return · Final{" "}
+                  {r.holdout.final.toFixed(2)} · Difference{" "}
+                  {r.holdout.delta.toFixed(2)}
+                </p>
+                <p>
+                  Both policies used the same {r.holdout.episodes} new resets.
+                  The trainer reported each return. The controller checked the
+                  scores, selection and checkpoint hashes.
+                </p>
+              </section>
             )}
             {best && (
               <div className="actions">

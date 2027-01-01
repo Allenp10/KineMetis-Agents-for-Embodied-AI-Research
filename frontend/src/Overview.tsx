@@ -115,24 +115,28 @@ function NetworkPanel({ choose }: { choose?: (s: string) => void }) {
               stroke="#5edfff"
               strokeWidth="2"
             />
-            <circle r="3" fill="#bd9dff" cy="17">
-              <animate
-                attributeName="cx"
-                from="0"
-                to="220"
-                dur="4s"
-                repeatCount="indefinite"
-              />
-            </circle>
-            <circle r="3" fill="#65e9ff" cy="45">
-              <animate
-                attributeName="cx"
-                from="230"
-                to="9"
-                dur="4s"
-                repeatCount="indefinite"
-              />
-            </circle>
+            {last?.agent === "supervisor" && now() - last.at < 4 && (
+              <circle key={last.id} r="3" fill="#bd9dff" cy="17">
+                <animate
+                  attributeName="cx"
+                  from="0"
+                  to="220"
+                  dur="4s"
+                  repeatCount="1"
+                />
+              </circle>
+            )}
+            {last?.agent === "worker" && now() - last.at < 4 && (
+              <circle key={last.id} r="3" fill="#65e9ff" cy="45">
+                <animate
+                  attributeName="cx"
+                  from="230"
+                  to="9"
+                  dur="4s"
+                  repeatCount="1"
+                />
+              </circle>
+            )}
           </svg>
           <small>Assign</small>
           <small>Report</small>
@@ -350,7 +354,7 @@ export function Overview() {
       Robot,
       "Active agents",
       ["worker", "supervisor"].filter((r) => focus(tasks, r)).length + " / 2",
-      waiting.length + " pending approvals",
+      waiting.length + " need input",
       "#ab8cff",
       series.map((x) => new Set(x.map((r: Obj) => r.agent)).size),
       "Agents",
@@ -391,6 +395,23 @@ export function Overview() {
   ];
   return (
     <>
+      <section className="pad research-banner">
+        <div className="row">
+          <div>
+            <h2>
+              <FlaskConical />
+              Research Center
+            </h2>
+            <p style={{ marginBottom: 0 }}>
+              {tasks.find((t: Obj) => t.research)?.objective ||
+                "Run a complete paired experiment locally, from hypothesis to verified report."}
+            </p>
+          </div>
+          <button onClick={() => go("Research Center")}>
+            Open research <ArrowRight size={14} />
+          </button>
+        </div>
+      </section>
       <div className="stats">
         {cards.map(([Icon, label, value, desc, color, data, p]: any) => (
           <button className="card" key={label} onClick={() => go(p)}>
@@ -541,8 +562,66 @@ export function Agents() {
     </>
   );
 }
+function ComputeLedger({ compute, tasks }: { compute: Obj; tasks: Obj[] }) {
+  const [selected, select] = useState("");
+  const data = compute.tasks[selected] ?? compute;
+  const measured = tasks.filter((t) => compute.tasks[t.id]).reverse();
+  const duration = (n: number) =>
+    n < 60
+      ? n.toFixed(2) + " s"
+      : n < 3600
+        ? (n / 60).toFixed(2) + " min"
+        : (n / 3600).toFixed(3) + " h";
+  return (
+    <section className="pad">
+      <div className="row">
+        <h2>Compute usage</h2>
+        <select
+          aria-label="Compute task"
+          value={selected}
+          style={{ maxWidth: "100%", minWidth: 0 }}
+          onChange={(e) => select(e.target.value)}
+        >
+          <option value="">All measured tasks</option>
+          {measured.map((t) => (
+            <option key={t.id} value={t.id}>
+              {t.id} · {t.objective.slice(0, 44)}
+            </option>
+          ))}
+        </select>
+      </div>
+      <div className="grid">
+        <div>
+          <small>Active wall time</small>
+          <h2>{duration(data.wall_seconds)}</h2>
+        </div>
+        <div>
+          <small>GPU 0 slot time</small>
+          <h2>{duration(data.gpu_seconds)}</h2>
+        </div>
+      </div>
+      {data.device_samples > 0 && (
+        <p>
+          GPU 0 device readings · {data.device_mean_percent.toFixed(1)}% average
+          utilization · {data.device_peak_mib} MiB peak memory ·{" "}
+          {data.device_samples} samples across all device processes
+        </p>
+      )}
+      <p>
+        {data.spans} execution intervals {data.active ? "· active" : ""} ·{" "}
+        {data.interrupted} interrupted. Interrupted intervals stop at the last
+        saved reading.
+      </p>
+      <small>
+        Wall time adds up active work across tasks, including concurrent runs.
+        GPU time covers the reserved LIBERO slot, including setup and cleanup.
+        External inference and custom process GPU use are unmetered.
+      </small>
+    </section>
+  );
+}
 export function Usage() {
-  const { usage, config, tasks, experiments } = useApp();
+  const { usage, config, tasks, experiments, balances, compute } = useApp();
   const [group, set] = useState("agent");
   const groups: Record<string, Obj[]> = Object.create(null);
   for (let r of usage) {
@@ -554,13 +633,15 @@ export function Usage() {
     (groups[k] ??= []).push(r);
   }
   const cost = sum(usage, "cost"),
-    left = config.project_dollars - cost,
+    left =
+      balances?.scopes.project.dollars.remaining ??
+      config.project_dollars - cost,
     rate = sum(
       usage.filter((r: Obj) => now() - r.at < 3600),
       "cost",
     );
   const successful = experiments.filter(
-    (r: Obj) => r.state === "COMPLETED" && r.metrics.at(-1)?.success !== false,
+    (r: Obj) => r.state === "COMPLETED" && r.metrics.at(-1)?.success === true,
   ).length;
   return (
     <>
@@ -570,7 +651,11 @@ export function Usage() {
           <h2>Project budget</h2>
           <h1>${left.toFixed(4)} remaining</h1>
           <p>
-            {fmt(config.project_tokens - sum(usage, "tokens"))} tokens left ·{" "}
+            {fmt(
+              balances?.scopes.project.tokens.remaining ??
+                config.project_tokens - sum(usage, "tokens"),
+            )}{" "}
+            tokens left ·{" "}
             {rate
               ? (left / rate).toFixed(1) + " hours at trailing hourly spend"
               : "No hourly spend"}
@@ -590,6 +675,71 @@ export function Usage() {
           </p>
         </section>
       </div>
+      {compute && <ComputeLedger compute={compute} tasks={tasks} />}
+      {balances && (
+        <section className="pad">
+          <h2>Spending limits</h2>
+          <p>
+            Remaining amounts include pending reservations. The daily limit
+            resets at midnight UTC. Each agent shares the project and daily
+            limits.
+          </p>
+          <div style={{ overflowX: "auto" }}>
+            <table className="measure">
+              <thead>
+                <tr>
+                  <th>Scope</th>
+                  <th>Unit</th>
+                  <th>Used</th>
+                  <th>Reserved</th>
+                  <th>Limit</th>
+                  <th>Remaining</th>
+                </tr>
+              </thead>
+              <tbody>
+                {Object.entries({
+                  project: "Project",
+                  daily: "Today (UTC)",
+                  worker: "Engineer",
+                  supervisor: "Supervisor",
+                }).flatMap(([key, label]) =>
+                  ["dollars", "tokens"].map((unit) => {
+                    const item = balances.scopes[key][unit];
+                    const show = (v: number | null) =>
+                      v == null
+                        ? "—"
+                        : unit === "tokens"
+                          ? fmt(v)
+                          : "$" + v.toFixed(5);
+                    return (
+                      <tr key={key + unit}>
+                        <td>{label}</td>
+                        <td>{unit === "tokens" ? "Tokens" : "USD"}</td>
+                        <td>{show(item.used)}</td>
+                        <td>{show(item.reserved)}</td>
+                        <td>
+                          {item.limit == null
+                            ? "No separate cap"
+                            : show(item.limit)}
+                        </td>
+                        <td
+                          className={
+                            item.remaining != null && item.remaining <= 0
+                              ? "bad"
+                              : ""
+                          }
+                        >
+                          {show(item.remaining)}
+                        </td>
+                      </tr>
+                    );
+                  }),
+                )}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
       <section className="pad">
         <div className="row">
           <h2>Request ledger</h2>

@@ -7,6 +7,11 @@ class Strict(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
 
+class Evaluation(Strict):
+    mode: Literal["grid", "evaluate", "train"] = "grid"
+    minimum: float | None = None
+
+
 class Objective(Strict):
     objective: str = Field(min_length=3, max_length=6000)
     criteria: list[str] = Field(default_factory=list, max_length=50)
@@ -18,6 +23,8 @@ class Objective(Strict):
     dependencies: list[str] = []
     assignee: Literal["worker", "human"] = "worker"
     approval: bool = False
+    negotiate: bool = False
+    evaluation: Evaluation | None = None
     demo: Literal["navigation", "revision", "training"] = "navigation"
 
 

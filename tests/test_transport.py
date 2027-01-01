@@ -39,6 +39,13 @@ def test_stream(provider, monkeypatch):
                     response=dict(usage=dict(total_tokens=41)),
                 ),
             ]
+        elif provider == "ollama":
+            assert req.url.path == "/api/chat"
+            assert json.loads(req.content)["options"]["num_ctx"] == a.context
+            return httpx.Response(
+                200,
+                text='{"message":{"thinking":"ignore","content":"{}"},"done":false}\n{"done":true,"done_reason":"stop","prompt_eval_count":40,"eval_count":1}\n',
+            )
         else:
             assert req.url.path.endswith("chat/completions")
             events = [

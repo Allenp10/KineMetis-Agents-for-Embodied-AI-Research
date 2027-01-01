@@ -16,12 +16,20 @@ KineMetis is a local dashboard for running and reviewing robotics simulations wi
 
 | What you want to do | Where to go |
 | --- | --- |
+| Run a complete research round | Open **Research Center** and choose **Run one round**. The default uses scripted agents and real CPU training. |
+| Screen several candidates | Expand **Automate follow-up rounds and specialist reviews** to add rates, reviews and a fresh-seed comparison. |
+| Run an adaptive experiment | In [Simulation Lab](docs/SIMULATION.md#adaptive-reach-study), choose **Run adaptive study**. KineMetis tunes a simulated arm, tests the change on two fresh target sets and exports an offline replication kit. |
+| Compare controllers in MuJoCo | Use [Simulation Lab](docs/SIMULATION.md) for a two-link reach test, trajectory replay and the optional LIBERO workflow. |
+| Inspect saved models | Open **Model Registry** for a run's provenance, scores and hash-checked checkpoint downloads. |
 | See who is working | In **Overview**, select the supervisor or worker to see its current task and latest activity. |
 | Find a task that needs you | Open the **Approvals** bell or the **Needs input** column in **Tasks**. Inspect the proposed action before approving it once. |
 | Organize related tasks | Switch between the **Kanban board** and **Task tree**. Set priorities and dependencies when creating a task. |
 | Understand a revision | Read **Conversations** or filter **History** by task and agent. Replay shows recorded events without running tools again. |
 | Inspect the output | Open **Code & artifacts** to review file changes, read the final report or download individual files. |
 | Compare policies | In **Experiments**, overlay reward, loss or evaluation curves and download a checkpoint. |
+| Connect MCP or use the CLI | See [Operator CLI and MCP gateway](docs/MCP_CLI.md) for per-agent caps, the budget audit, offline study commands and read-only MCP setup. |
+| Review a disagreement | Enable negotiation in [Research Center](docs/RESEARCH.md) for a measured seed challenge or allow a counterproposal in the task form for an engineering revision. |
+| Check compute time | Open **Usage & costs → Compute usage**, or run `budget compute` through the [CLI](docs/MCP_CLI.md#compute-accounting). |
 | Track spending | Open **Usage & costs** to check the remaining budget and group requests by agent, model or task. |
 
 ## Quick start
@@ -75,6 +83,14 @@ The generated password lives inside the named volume. In a private terminal, run
 
 </details>
 
+## Run a research round
+
+Open **Research Center** and choose **Run one round**. Leave **Use models from Settings** unchecked for a fully offline comparison, even when your saved agent pair uses hosted models. The default trains two GridWorld policies per seed on seeds 11, 22 and 33. It compares learning rates 0.1 and 0.3 over 100 episodes each.
+
+Follow the stage indicator, inspect the paired scores, scrub the trajectory and export the Markdown report and JSON evidence. Choose **Prepare fresh seeds** for a linked follow-up. To automate several comparisons, specify up to three extra rates and request confirmation before launching. For your own objective use **New experiment** and select a required experiment and optional minimum score. See [Research protocols](docs/RESEARCH.md).
+
+On an existing installation restart the controller after upgrading, then refresh the dashboard. For hosted model discovery on Windows start with `.\scripts\start.ps1 -AllowHosted` and use **Settings → API connections**. Review [model access and billing](docs/PROVIDERS.md) before enabling it.
+
 ## Repair a grid route
 
 Try this first to see how a supervisor catches a mistake and asks the worker to fix it.
@@ -102,6 +118,7 @@ To watch the agents train and review a policy together, choose **New task** and 
 ## Optional models and training
 
 - **Local models** — Start Ollama with `.\scripts\start-ollama.ps1` on Windows, or use `.\scripts\start.ps1 -WithOllama` to launch both services. In **Settings**, select **Ollama pair**, check the installed models and choose **Save configuration**. The preset prefers Qwen 3.5 4B for the worker and 9B for the supervisor.
+- **Local recovery** — The [Ollama preset](docs/PROVIDERS.md#ollama-recovery) requests 8,192 context tokens and keeps the full task instructions on retries. For a file-only assignment, list the required filenames under `Deliverables:` with one bullet per file. **Retry from plan** can reuse confirmed, unchanged files. Check **Files** before retrying an interrupted operation.
 - **Hosted models** — The [provider guide](docs/PROVIDERS.md) covers OpenAI, DeepSeek and compatible endpoints. Review credentials, pricing, workspace contents and execution permissions before enabling live calls. Providers may receive task data and charge for requests.
 - **CartPole** — On Windows with Python 3.12, run `.\scripts\setup-rl.ps1` after base installation. In **Experiments**, select **CartPole-v1 · PPO**. See the [baseline and checkpoint comparison](docs/CARTPOLE.md).
 

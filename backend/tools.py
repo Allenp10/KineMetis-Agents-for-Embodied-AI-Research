@@ -148,6 +148,41 @@ def read(p, n=100000):
         return f.read(n).decode(errors="replace")
 
 
+def file_checklist(root, objective: str) -> dict:
+    """Recognize only an explicit list of simple filenames in the operator's objective."""
+    lines = iter(objective.splitlines())
+    for line in lines:
+        if line.strip().lower() in {
+            "deliverables:",
+            "create the following deliverables:",
+            "required files:",
+        }:
+            break
+    else:
+        return {}
+    names = []
+    for line in lines:
+        if not line.strip():
+            break
+        match = re.fullmatch(
+            r"[-*]\s+([a-zA-Z0-9_][\w.-]{0,100}\.[a-zA-Z0-9]+)", line.strip()
+        )
+        if not match or len(names) >= 20:
+            return {}
+        names.append(match.group(1))
+    if not names:
+        return {}
+    present, missing = [], []
+    for name in dict.fromkeys(names):
+        try:
+            p = path(root, name)
+            ready = p.is_file() and bool(read(p, 250000).strip())
+        except (OSError, ValueError):
+            ready = False
+        (present if ready else missing).append(name)
+    return {"present": present, "missing": missing}
+
+
 def evidence(e, t):
     root = e.s.folder(t)
     snapshots = {}
@@ -156,7 +191,21 @@ def evidence(e, t):
         if p.is_file():
             snapshots[name] = read(p, 4000)
     route = snapshots.get("route.txt", "")
-    results = t["results"]
+    results = t["results"][t.get("baseline", 0) :]
+    checklist = file_checklist(root, t["objective"])
+    # A retry may resume an otherwise empty workspace only if every saved
+    # artifact still matches a confirmed write from this task, byte for byte.
+    checkpoint = []
+    if checklist.get("present") and not t.get("source"):
+        names = checklist["present"]
+        written = {r.get("file") for r in t["results"] if r["tool"] == "write"}
+        if set(names) == set(files(root)) and all(
+            name in written
+            and read(path(root, name), 250001)
+            == t.get("backups", {}).get(name, {}).get("after")
+            for name in names
+        ):
+            checkpoint = names
     summaries = [
         dict(
             tool=r["tool"],
@@ -167,6 +216,8 @@ def evidence(e, t):
         for r in results[:-6]
     ]
     return dict(
+        **({"checkpoint": checkpoint} if checkpoint else {}),
+        **({"deliverables": checklist} if checklist else {}),
         recent=[
             {
                 k: v

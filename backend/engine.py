@@ -2,18 +2,24 @@ import asyncio
 import time
 
 from . import (
+    arm_study,
+    benchmarks,
+    compute,
     experiments,
     lifecycle,
     memory,
+    negotiation,
     projects,
     providers,
     report,
+    research,
     scheduler,
     tools,
 )
 from .lifecycle import DONE, STOP
 from .messages import Action, Plan, Review
-from .remote import generate
+from .remote import credential, generate
+from .responses import InvalidReply
 from .security import provider_allowed
 from .settings import settings
 from .store import clean, uid
@@ -24,20 +30,23 @@ class Engine:
         self.s = s
         self.delay = delay
         self.jobs = {}
+        self.keys = {}
         self.config = settings(s)
         self.s.level = self.config["logging"]
         self.next_time = {}
         self.holds = {}
         self.health = {}
         self.last_watch = 0
+        self.meter = compute.Meter(s)
         self.experiments = experiments.Experiments(self)
         for t in self.s.tasks.values():
             # Never carry command authority over a restart or a policy change.
             if t.pop("grant", None):
                 with self.s.db:
                     self.s.put("task", t)
-            if t["active"] and t["state"] not in DONE:
-                if hold := t.pop("reservation", None):
+            # A cancellation may have committed before the request unwound.
+            if hold := t.pop("reservation", None):
+                with self.s.db:
                     t["tokens"] += hold["tokens"]
                     t["cost"] += hold["cost"]
                     self.s.put(
@@ -52,6 +61,12 @@ class Engine:
                             duration=0,
                         ),
                     )
+                    if t["state"] in DONE:
+                        t["active"] = False
+                    self.s.put("task", t)
+            if (t["active"] or (t.get("benchmark") and t["state"] == "RUNNING")) and t[
+                "state"
+            ] not in DONE:
                 t.update(
                     active=False,
                     gate="Uncertain operation. Inspect the workspace before retrying.",
@@ -64,7 +79,7 @@ class Engine:
     def recall(self, t, role):
         return memory.recall(self.s, t, role)
 
-    def create(self, o, *, standalone=False):
+    def create(self, o, *, standalone=False, research=None, benchmark=None):
         if any(
             i not in self.s.tasks
             for i in o.dependencies + ([o.parent] if o.parent else [])
@@ -87,6 +102,10 @@ class Engine:
             gate="",
             call=None,
         )
+        if research is not None:
+            t.update(research=research, state="PLANNING")
+        if benchmark is not None:
+            t.update(benchmark={**benchmark, "session": self.s.session}, state="QUEUED")
         self.s.log(
             None,
             "human",
@@ -116,20 +135,40 @@ class Engine:
         await scheduler.run(self)
 
     async def tick(self, t):
+        if t["state"] in STOP:
+            return
+        mode = t.get("benchmark", {}).get("config", {}).get("mode")
+        if mode in ("libero", "probe", "reach"):
+            # These record their own spans after checking capacity and approval.
+            return await self._step(t)
+        kind = mode or t.get("research", {}).get("phase") or t["state"]
+        with self.meter.track(t, kind):
+            return await self._step(t)
+
+    async def _step(self, t):
         st = t["state"]
         if st in STOP:
             return
+        start = time.time()
         try:
-            if st == "CREATED":
+            if t.get("benchmark", {}).get("config", {}).get("mode") == "reach_study":
+                await arm_study.tick(self, t)
+            elif t.get("benchmark"):
+                await benchmarks.tick(self, t)
+            elif t.get("research"):
+                await research.tick(self, t)
+            elif st == "CREATED":
                 if t["assignee"] == "human":
                     t["gate"] = "Assigned to operator"
                     return self.move(t, "WAITING_FOR_HUMAN")
                 return self.move(t, "PLANNING")
-            if st == "QUEUED":
+            elif st == "QUEUED":
                 return self.move(t, "ASSIGNED", "supervisor")
-            if st in ("ASSIGNED", "REVISION_REQUESTED"):
+            elif st == "ASSIGNED" or (
+                st == "REVISION_REQUESTED" and not t.get("negotiate")
+            ):
                 return self.move(t, "RUNNING", "worker")
-            if st == "WAITING_FOR_TOOL":
+            elif st == "WAITING_FOR_TOOL":
                 a = Action.model_validate(t["pending"])
                 if (
                     a.tool in ("grid", "experiment")
@@ -165,16 +204,31 @@ class Engine:
                 self.move(t, "RUNNING", "worker")
             else:
                 kind = {
+                    "REVISION_REQUESTED": negotiation.RevisionRuling
+                    if t.get("counter")
+                    else negotiation.RevisionAnswer,
                     "PLANNING": Plan,
                     "RUNNING": Action,
                     "WAITING_FOR_REVIEW": Review,
                 }[st]
-                agent = "worker" if kind == Action else "supervisor"
+                agent = (
+                    "worker"
+                    if kind in (Action, negotiation.RevisionAnswer)
+                    else "supervisor"
+                )
                 profile = self.config[agent]
                 if not provider_allowed(profile["provider"], profile["url"]):
                     t.update(
                         resume=st,
                         gate="Model endpoint disabled by server policy. Review Settings before resuming.",
+                    )
+                    return self.move(t, "PAUSED")
+                if profile["provider"] in ("openai", "deepseek") and not credential(
+                    self, profile["provider"]
+                ):
+                    t.update(
+                        resume=st,
+                        gate="Reconnect the provider key in Settings before resuming.",
                     )
                     return self.move(t, "PAUSED")
                 t.update(active=True, call=uid())
@@ -194,7 +248,9 @@ class Engine:
                 t.update(active=False, call=None)
                 if t["state"] == "CANCELLED":
                     return
-                if kind == Plan:
+                if kind in negotiation.REVISION_TYPES:
+                    negotiation.revise(self, t, v)
+                elif kind == Plan:
                     t["baseline"] = len(t["results"])
                     t["plan"] = v.model_dump()
                     t["plan"]["criteria"] = list(
@@ -202,12 +258,13 @@ class Engine:
                     )
                     self.move(t, "QUEUED", agent)
                 elif kind == Action:
+                    current = t["results"][t.get("baseline", 0) :]
                     if v.tool == "submit":
                         t["submission"] = v.summary
                         self.move(t, "WAITING_FOR_REVIEW", agent)
-                    elif len(t["results"]) >= 3 and all(
+                    elif len(current) >= 3 and all(
                         r["tool"] == v.tool and r.get("args") == v.args
-                        for r in t["results"][-3:]
+                        for r in current[-3:]
                     ):
                         t["gate"] = "Repeated identical actions"
                         self.move(t, "WAITING_FOR_HUMAN")
@@ -231,16 +288,46 @@ class Engine:
             t.update(active=False, resume=st)
             self.move(t, "BUDGET_EXCEEDED")
         except Exception as e:
-            t.update(active=False, error=type(e).__name__)
+            if (
+                isinstance(e, InvalidReply)
+                and st == "RUNNING"
+                and t.get("plan")
+                and t["state"] == st
+                and not t.get("pause")
+                and self.config["worker"]["provider"] == "ollama"
+                and self.config["supervisor"]["provider"] == "ollama"
+            ):
+                # A failed generation never created a tool intent. Only the
+                # independent reviewer can request another implementation round.
+                t.update(active=False, call=None, recovery=str(e))
+                self.s.log(
+                    t,
+                    "system",
+                    "recovery",
+                    "Worker correction limit reached",
+                    reason=str(e),
+                )
+                if t["round"] >= self.config["max_reviews"]:
+                    t["gate"] = (
+                        "Worker correction and review limits reached. Inspect the saved files."
+                    )
+                    return self.move(t, "WAITING_FOR_HUMAN")
+                return self.move(t, "WAITING_FOR_REVIEW")
+            if t["state"] == "CANCELLED":
+                t.update(active=False, call=None)
+                self.s.log(t, "system", "interrupted", "Operation cancelled")
+                return
+            t.update(
+                active=False,
+                error=str(e) if isinstance(e, InvalidReply) else type(e).__name__,
+            )
             self.s.log(
                 t,
                 "system",
                 "tool.error" if st == "WAITING_FOR_TOOL" else "error",
                 t["error"],
                 status="failed",
-                duration=time.time() - start
-                if st == "WAITING_FOR_TOOL" and "start" in locals()
-                else 0,
+                duration=time.time() - start if st == "WAITING_FOR_TOOL" else 0,
                 operation=t.get("pending") if st == "WAITING_FOR_TOOL" else None,
             )
             self.move(t, "FAILED")

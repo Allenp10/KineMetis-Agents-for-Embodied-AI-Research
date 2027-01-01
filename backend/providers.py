@@ -1,7 +1,20 @@
+from . import negotiation
 from .messages import Action, Plan, Review
 
 
 def mock(t, kind, evidence):
+    if kind is negotiation.RevisionAnswer:
+        refs = negotiation.references(t)
+        return negotiation.RevisionAnswer(
+            position="counter",
+            result_id=refs[-1]["result_id"] if refs else None,
+            summary="Rebuild the complete route and validate it from the start instead of appending a step.",
+        )
+    if kind is negotiation.RevisionRuling:
+        return negotiation.RevisionRuling(
+            decision="adopt",
+            summary="Rebuild the route. The original destination check must still pass.",
+        )
     if t["demo"] == "training":
         if kind == Plan:
             return Plan(

@@ -25,6 +25,8 @@ class Agent(Strict):
     effort: str | None = None
     output: int = Field(4096, ge=128, le=64000)
     context: int = Field(32000, ge=2048, le=200000)
+    # Optional, operator-tested upper bound for native Ollama retries.
+    max_context: int | None = Field(None, ge=2048, le=200000)
     timeout: int = Field(120, ge=1, le=3600)
     retries: int = Field(2, ge=0, le=5)
     rpm: int = Field(30, ge=1, le=1000)
@@ -35,6 +37,8 @@ class Agent(Strict):
     def check(self):
         if self.output >= self.context:
             raise ValueError("output")
+        if self.max_context is not None and self.max_context < self.context:
+            raise ValueError("max_context")
         if self.provider != "mock" and self.model in ("", "offline"):
             raise ValueError("model")
         if self.provider == "compatible" and not self.url:
@@ -68,7 +72,20 @@ class Agent(Strict):
         )
 
 
+class Limits(Strict):
+    tokens: int | None = Field(None, ge=0, strict=True)
+    dollars: float | None = Field(None, ge=0, strict=True)
+
+
+class SpendingLimits(Strict):
+    daily: Limits = Field(default_factory=Limits)
+    worker: Limits = Field(default_factory=Limits)
+    supervisor: Limits = Field(default_factory=Limits)
+
+
 class Settings(Strict):
+    budget_revision: int = Field(0, ge=0)
+    limits: SpendingLimits = Field(default_factory=SpendingLimits)
     worker: Agent
     supervisor: Agent
     concurrency: int = Field(2, ge=1, le=8)

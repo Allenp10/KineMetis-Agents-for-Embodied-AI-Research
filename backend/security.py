@@ -11,30 +11,32 @@ from urllib.parse import urlsplit
 TOKEN_FILE = ".operator-token"
 
 
+def read_operator_token(directory: Path) -> str:
+    path = directory / TOKEN_FILE
+    info = path.lstat()
+    if (
+        not stat.S_ISREG(info.st_mode)
+        or info.st_nlink != 1
+        or info.st_size > 128
+        or (os.name == "posix" and (info.st_mode & 0o077 or info.st_uid != os.getuid()))
+    ):
+        raise RuntimeError(
+            "Operator token file must be private and owned by the operator"
+        )
+    token = path.read_bytes().strip()
+    if not re.fullmatch(rb"km_[A-Za-z0-9_-]{43}", token):
+        raise RuntimeError(
+            "Invalid operator token file. Stop the server and rotate the token."
+        )
+    return token.decode("ascii")
+
+
 def operator_token(directory: Path) -> str:
     path = directory / TOKEN_FILE
     try:
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     except FileExistsError:
-        info = path.lstat()
-        if (
-            not stat.S_ISREG(info.st_mode)
-            or info.st_nlink != 1
-            or info.st_size > 128
-            or (
-                os.name == "posix"
-                and (info.st_mode & 0o077 or info.st_uid != os.getuid())
-            )
-        ):
-            raise RuntimeError(
-                "Operator token file must be private and owned by the operator"
-            )
-        token = path.read_bytes().strip()
-        if not re.fullmatch(rb"km_[A-Za-z0-9_-]{43}", token):
-            raise RuntimeError(
-                "Invalid operator token file. Stop the server and rotate the token."
-            )
-        return token.decode("ascii")
+        return read_operator_token(directory)
     else:
         with os.fdopen(fd, "w", encoding="ascii") as f:
             value = "km_" + secrets.token_urlsafe(32)

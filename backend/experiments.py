@@ -10,7 +10,7 @@ from typing import Literal
 import psutil
 from pydantic import Field
 
-from . import runtime, tools
+from . import registry, runtime, tools, verification
 from .messages import Strict
 from .process import run
 from .settings import ROOT
@@ -183,6 +183,10 @@ class Experiments:
                 self.e.move(t, "CANCELLED", "human")
 
     async def train(self, t, r, argv):
+        with self.e.meter.track(t, r["config"]["mode"], r["id"], experiment=r):
+            await self._train(t, r, argv)
+
+    async def _train(self, t, r, argv):
         e = self.e
         buffer = ""
 
@@ -210,6 +214,16 @@ class Experiments:
                                     path=m["checkpoint"],
                                     bytes=cp.stat().st_size,
                                     step=m["step"],
+                                    **(
+                                        {
+                                            "sha256": hashlib.sha256(
+                                                cp.read_bytes()
+                                            ).hexdigest()
+                                        }
+                                        if r["config"]["mode"] in ("grid", "cartpole")
+                                        and cp.stat().st_size <= 32_000_000
+                                        else {}
+                                    ),
                                 )
                             )
                     r["metrics"] = (r["metrics"] + [m])[-2000:]
@@ -233,12 +247,15 @@ class Experiments:
                 state="COMPLETED" if result["exit"] == 0 else "FAILED",
                 exit=result["exit"],
             )
+            if r["state"] == "COMPLETED" and r["config"]["mode"] == "cartpole":
+                r["holdout"] = verification.cartpole(e.s.folder(t), r)
         except asyncio.CancelledError:
             r["state"] = "CANCELLED"
         except Exception as ex:
             r.update(state="FAILED", error=type(ex).__name__)
         finally:
             r["end"] = time.time()
+            registry.register(e.s, t, r)
             self.save(t, r, r["config"]["name"] + " · " + r["state"])
             if t.get("standalone") and t["state"] != "CANCELLED":
                 if r["state"] == "COMPLETED":

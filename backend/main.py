@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import (
     FileResponse,
@@ -17,7 +17,23 @@ from fastapi.responses import (
 )
 from fastapi.staticfiles import StaticFiles
 
-from . import experiments, memory, projects, runtime, security, studies, tools
+from . import (
+    accounting,
+    arm_study,
+    benchmarks,
+    catalog,
+    evidence,
+    experiments,
+    gateway,
+    memory,
+    projects,
+    registry,
+    research,
+    runtime,
+    security,
+    studies,
+    tools,
+)
 from .engine import Engine
 from .lifecycle import STOP
 from .messages import Objective
@@ -127,6 +143,8 @@ def create_app(root=None, delay=0.35):
                 403,
                 "Provider blocked by server policy. Check hosted access or the trusted compatible endpoint.",
             )
+        if cfg.budget_revision != e.config["budget_revision"]:
+            raise HTTPException(409, "Budget changed. Reload settings first.")
         raw = cfg.model_dump(mode="json")
         if clean(raw) != raw:
             raise HTTPException(400, "Remove credentials from settings")
@@ -139,6 +157,21 @@ def create_app(root=None, delay=0.35):
         for t in s.tasks.values():
             if t.pop("grant", None):
                 s.put("task", t)
+        changes = {
+            key: raw[key]
+            for key in ("limits", "project_tokens", "project_dollars")
+            if raw[key] != e.config[key]
+        }
+        if changes:
+            raw["budget_revision"] += 1
+            s.log(
+                None,
+                "human",
+                "budget.changed",
+                "Settings spending limits",
+                changes=changes,
+                revision=raw["budget_revision"],
+            )
         e.config = raw
         s.level = e.config["logging"]
         s.put("settings", {"id": "main", "value": e.config})
@@ -154,13 +187,92 @@ def create_app(root=None, delay=0.35):
             raise HTTPException(404)
         return s.tasks[key]
 
+    @app.get("/api/budget")
+    async def budget(task_id: str | None = None):
+        return accounting.balances(e, task(task_id) if task_id else None)
+
+    @app.get("/api/budget/compute")
+    async def compute_usage(
+        task_id: str | None = None, limit: int = Query(30, ge=1, le=200)
+    ):
+        if task_id is not None:
+            task(task_id)
+        return e.meter.summary(task_id, limit)
+
+    @app.get("/api/budget/audit")
+    async def budget_audit(limit: int = Query(30, ge=1, le=200)):
+        return accounting.audit(s, limit)
+
+    @app.patch("/api/budget")
+    async def budget_update(change: accounting.Change):
+        return accounting.update(e, change)
+
+    @app.patch("/api/budget/tasks/{key}")
+    async def task_budget(key: str, change: accounting.TaskChange):
+        t = task(key)
+        if (
+            t["state"] not in ("PAUSED", "BUDGET_EXCEEDED", "WAITING_FOR_HUMAN")
+            or t.get("benchmark")
+            or t.get("standalone")
+            or key in e.jobs
+        ):
+            raise HTTPException(409, "Pause a model task first")
+        values = change.model_dump(exclude_none=True)
+        if not values:
+            raise ValueError
+        if change.tokens is not None:
+            t["budget"] = change.tokens
+        if change.dollars is not None:
+            t["dollars"] = change.dollars
+        s.log(t, "human", "budget.changed", "Task limits updated", changes=values)
+        return accounting.balances(e, t)
+
+    @app.get("/api/gateway/tasks")
+    async def gateway_tasks():
+        return {
+            "tasks": [
+                gateway.summary(t)
+                for t in sorted(
+                    s.tasks.values(), key=lambda x: x["created"], reverse=True
+                )[:25]
+            ]
+        }
+
+    @app.get("/api/gateway/tasks/{key}")
+    async def gateway_task(key: str):
+        return gateway.summary(task(key))
+
+    @app.post("/api/gateway/studies")
+    async def gateway_study(spec: gateway.Grant):
+        return gateway.submit(e, spec)
+
     @app.get("/api/runtime")
     async def local_capabilities():
-        return await runtime.capabilities()
+        info = await runtime.capabilities()
+        return {**info, **{p: True for p in e.keys}, "session_keys": list(e.keys)}
+
+    @app.post("/api/providers/{provider}/models")
+    async def models(provider: catalog.Hosted, body: catalog.Lookup):
+        return await catalog.discover(e, provider, body)
+
+    @app.delete("/api/providers/{provider}/key")
+    async def forget(provider: catalog.Hosted):
+        if e.jobs or e.experiments.jobs:
+            raise HTTPException(
+                409, "Wait for active work to finish before removing a key."
+            )
+        e.keys.pop(provider, None)
+        return {"removed": True}
 
     @app.get("/api/state")
     async def state():
+        recent = memory.page(s)
         return dict(
+            research_version=2,
+            balances=accounting.balances(e),
+            compute=e.meter.summary(),
+            negotiation_enabled=True,
+            simulation=benchmarks.capabilities(),
             sources=list(projects.available()),
             cartpole=runtime.rl_available(),
             studies=studies.summaries(e),
@@ -170,7 +282,8 @@ def create_app(root=None, delay=0.35):
             experiments=list(e.experiments.records.values()),
             config=e.config,
             usage=s.all("usage"),
-            memory=s.all("memory"),
+            memory=recent["items"],
+            memory_more=recent["more"],
             tools=e.catalog(),
             capabilities={
                 role: Agent(**e.config[role]).capabilities
@@ -182,6 +295,112 @@ def create_app(root=None, delay=0.35):
     async def create(o: Objective):
         return e.create(o)
 
+    @app.post("/api/reach-studies")
+    async def reach_study(spec: arm_study.Request):
+        return arm_study.enqueue(e, spec)
+
+    @app.post("/api/benchmarks")
+    async def benchmark(spec: benchmarks.Benchmark):
+        return benchmarks.enqueue(e, spec)
+
+    @app.get("/api/benchmarks/{key}/inspection")
+    async def inspect_interruption(key: str):
+        t = task(key)
+        b = t.get("benchmark", {})
+        if b.get("config", {}).get("mode") != "libero" or t["state"] not in (
+            "WAITING_FOR_HUMAN",
+            "FAILED",
+            "CANCELLED",
+        ):
+            raise HTTPException(409, "Only stopped GPU evaluations can be inspected")
+        return benchmarks.inspect_interruption(s.root / "work" / t["id"], b)
+
+    @app.get("/api/benchmarks/{key}/bundle")
+    async def simulation_bundle(key: str):
+        t = s.tasks.get(key)
+        if not t or not t.get("benchmark"):
+            raise HTTPException(404, "Unknown simulation")
+        try:
+            data = await asyncio.to_thread(evidence.simulation_bundle, s, t)
+        except (ValueError, KeyError, TypeError, OSError, ArithmeticError, IndexError):
+            raise HTTPException(
+                409, "Simulation incomplete or evidence changed. Export blocked."
+            ) from None
+        return Response(
+            data,
+            media_type="application/zip",
+            headers={
+                "Content-Disposition": f'attachment; filename="simulation-{t["id"]}.zip"'
+            },
+        )
+
+    @app.get("/api/benchmarks/{key}/video")
+    async def benchmark_video(key: str):
+        t = s.tasks.get(key, {})
+        b = t.get("benchmark", {})
+        sha = b.get("result", {}).get("video_sha256")
+        if not sha or t.get("state") != "COMPLETED":
+            raise HTTPException(404, "No episode recording")
+        try:
+            raw = benchmarks.video_bytes(s.folder(t), b["config"]["task_id"])
+            if benchmarks.digest(raw) != sha:
+                raise ValueError
+        except (OSError, ValueError):
+            raise HTTPException(409, "Recording missing or changed") from None
+        return Response(
+            raw,
+            media_type="video/mp4",
+            headers={"Content-Disposition": 'inline; filename="episode.mp4"'},
+        )
+
+    @app.get("/api/policies")
+    async def policies(offset: int = Query(0, ge=0, le=10000000), mode: str = ""):
+        return registry.page(s, offset, mode=mode)
+
+    @app.get("/api/policies/{key}")
+    async def policy_file(key: str):
+        try:
+            name, data = registry.verified_file(s, key)
+        except KeyError:
+            raise HTTPException(404, "Policy not found") from None
+        except (ValueError, OSError):
+            raise HTTPException(
+                409, "Checkpoint changed or missing. Download blocked."
+            ) from None
+        return Response(
+            data,
+            media_type="application/octet-stream",
+            headers={"Content-Disposition": f'attachment; filename="{name}"'},
+        )
+
+    @app.get("/api/research/{key}/bundle")
+    async def research_bundle(key: str):
+        t = s.tasks.get(key)
+        if not t or not t.get("research"):
+            raise HTTPException(404, "Unknown research task")
+        try:
+            data = evidence.bundle(e, t)
+        except (ValueError, KeyError, TypeError, OSError, IndexError, OverflowError):
+            raise HTTPException(
+                409, "Study incomplete or evidence changed. Export blocked."
+            ) from None
+        return Response(
+            data,
+            media_type="application/zip",
+            headers={
+                "Content-Disposition": f'attachment; filename="research-{t["id"]}.zip"'
+            },
+        )
+
+    @app.post("/api/research")
+    async def start_research(spec: research.Round):
+        try:
+            return research.create(e, spec)
+        except PermissionError:
+            raise HTTPException(
+                403, "Check model access, API keys and the round spending limit."
+            ) from None
+
     @app.post("/api/tasks/{key}/{command}")
     async def control(key: str, command: str, body: dict):
         t = task(key)
@@ -192,23 +411,26 @@ def create_app(root=None, delay=0.35):
         e.control(t, command, body.get("message", ""))
         return t
 
+    @app.get("/api/memory")
+    async def list_memory(
+        q: str = Query("", max_length=180),
+        scope: memory.Scope | None = None,
+        origin: memory.Origin = "all",
+        offset: int = Query(0, ge=0, le=10_000_000),
+    ):
+        return memory.page(s, q, scope, origin, offset)
+
     @app.put("/api/memory")
-    async def edit_memory(body: dict):
-        if (
-            not isinstance(body.get("text"), str)
-            or not isinstance(body.get("scope"), str)
-            or (body.get("id") is not None and not isinstance(body["id"], str))
-        ):
-            raise ValueError
-        return memory.save(
-            s, None, body["text"], body["scope"], "operator", body.get("id")
-        )
+    async def edit_memory(body: memory.Note):
+        return memory.edit(s, body)
 
     @app.put("/api/tasks/{key}")
     async def edit(key: str, o: Objective):
         t = task(key)
         if (
             t.get("standalone")
+            or t.get("benchmark")
+            or t.get("research")
             or t["state"] not in STOP
             or t["state"] in ("COMPLETED", "CANCELLED")
         ):
@@ -225,11 +447,25 @@ def create_app(root=None, delay=0.35):
 
         for d in o.dependencies + ([o.parent] if o.parent else []):
             check(d, {key})
+        if t.get("counter") and not o.negotiate:
+            raise HTTPException(409, "Resolve the pending counterproposal first.")
         replan = any(
-            getattr(o, k) != t[k] for k in ["objective", "criteria", "demo", "assignee"]
+            o.model_dump()[k] != t.get(k)
+            for k in ["objective", "criteria", "demo", "assignee", "evaluation"]
         )
+        budget_changed = (o.budget, o.dollars) != (t["budget"], t["dollars"])
         t.update(clean(o.model_dump(exclude={"source"})))
+        if budget_changed:
+            s.log(
+                t,
+                "human",
+                "budget.changed",
+                "Task limits updated",
+                changes={"tokens": o.budget, "dollars": o.dollars},
+            )
         if replan:
+            t.pop("counter", None)
+            t.pop("revision_direction", None)
             t.update(
                 state="PAUSED", resume="CREATED", step=0, round=0, gate="", call=None
             )
