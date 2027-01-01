@@ -1,0 +1,40 @@
+{
+  "utc": "2026-12-31T20:42:19.968534+00:00",
+  "manifest": {
+    "files": {
+      "docs/evaluation/phase2/registration.md": "7f02c0beff105343f18b970d2bb5805b2030401b507d3984a4d16ff0dc08b1fb",
+      "docs/evaluation/phase2/prompts.json": "738b3a14bfa5f76f5dcbda81e5690ec475fc7e984d2b9ef43bc4335ae843aaca",
+      "docs/evaluation/phase2/pilot.json": "67b558f5a40706a330a994a23102ef5f87d751b45b8124f4579da65077317944",
+      "scripts/phase2_pilot.py": "10b16412d232b8680752d6f27e676d7464d5e610d3177d9544aeae77a75f1585",
+      "tests/test_phase2_pilot.py": "95eb349568433be94ca8d35261c7553a1f8bb3b116f77987b908495f8611c7b7",
+      "docs/evaluation/blind-review/review.md": "7c175e13113724b4e3cb9ec0a7a41e06b4e803d74e49599f328ff48db2bd20b1",
+      "docs/evaluation/blind-review/review.html": "a516d25aab95e70e8035a5511e7e0c8ef7007f397e53ef6416f2893601b22d91"
+    },
+    "runtime": {
+      "model": "qwen3.5:4b",
+      "digest": "d8b0f5e9760cd1682034f292d7ef72ec46f432149be0df7574bf2d6e92e38c04",
+      "ollama": "0.40.26",
+      "quantization": "Q4_K_M",
+      "renderer": "qwen3.5",
+      "template_sha256": "b507b9c2f6ca642bffcd06665ea7c91f235fd32daeefdf875a0f938db05fb315",
+      "tokenizer": "qwen35",
+      "python": "3.12.14",
+      "os": "Windows-11-10.0.26300-SP0",
+      "httpx": "0.29.0",
+      "pydantic": "2.14.4"
+    },
+    "request_hashes": [
+      "866c762e8e8d5e77d26708fab28b313515dd9a4d0c49454ea82e5f987ef25cf9",
+      "089417b85fab64212e709ef694f8965a12239ec7b50724ab4ee0606619da6706",
+      "7f53222b910a3e9cbe5055313fcdaf6aef0351e704d0c1ea2663a96a5eeb0d07",
+      "982a98ed3bb8496096db48f4b7798fbfdb20056722f9ad75aba0416f1a584d47"
+    ]
+  },
+  "shared_six_word_sequences": {
+    "generic": 0,
+    "supervisor": 0
+  },
+  "key_probe": "Windows sharing violation 32",
+  "keys_in_repository": false,
+  "hardware": "NVIDIA GeForce RTX 3070 Ti Laptop 8192 MiB, driver 621.01"
+}

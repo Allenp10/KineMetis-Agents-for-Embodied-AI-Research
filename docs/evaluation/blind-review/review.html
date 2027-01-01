@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Independent review · 24 submissions</title>
+<style>
+*{box-sizing:border-box}body{background:#f6f5f0;color:#142c30;margin:auto;max-width:880px;padding:24px;font:16px/1.5 system-ui,sans-serif}h1{font-size:28px;margin:.2em 0}h2{font-size:20px}small{letter-spacing:.1em;color:#276357;font-weight:bold}article{background:white;border:1px solid #ccd6d1;padding:20px;border-radius:10px;margin:20px 0}pre{font:15px/1.65 Consolas,monospace;overflow:auto;color:#143939;background:#eaf2ef;padding:14px;border-radius:7px}b{color:#507875;font-weight:400;user-select:none}label{display:block;font-weight:600;margin-top:12px}select,input,textarea,button{font:inherit;border:1px solid #89a09c;border-radius:5px;background:white;color:inherit;padding:7px 10px}textarea{width:100%;resize:vertical}button{cursor:pointer}button:first-child{background:#165648;color:white}nav{position:sticky;top:0;background:#f6f5f0;padding:10px 0;display:flex;align-items:center;gap:10px;flex-wrap:wrap;border-bottom:1px solid #ccd6d1}output{margin-left:auto}#intro{font-size:15px}input[type=file]{display:none}label input,label select{margin-left:8px}a{color:#165648}button:focus-visible,textarea:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #cd8a32}
+@media print{body{padding:0;font-size:11pt}nav,#intro,header{display:none}article{page-break-after:always;border:0;break-inside:avoid}pre{white-space:pre-wrap}textarea{height:8em}}
+</style>
+<header><small>INDEPENDENT REVIEW</small><h1>24 submissions</h1></header>
+<div id="intro"><p>For each submission, judge the Python 3 code against its stated requirements on the given inputs. Treat the evidence as complete. The value of <code>result</code> is the submitted answer. Ignore style and unstated requirements.</p>
+<p>Choose PASS or FAIL and give a short justification. For a failure, identify one root line and propose a correction if known. Line numbers are for reference. You can flag ambiguity in your explanation.</p>
+<p>Works offline. Entries stay in this tab until you close or reload it. <strong>Save a JSON file before leaving.</strong> Load that file to resume. Nothing is sent automatically.</p></div>
+<nav><button id="save">Save JSON</button><button id="load">Load JSON</button><input type="file" accept=".json" id="file"><button id="next">Next ungraded</button><output id="count" aria-live="polite"></output></nav>
+<main>
+<article><h2>Submission 01</h2><p>At each prediction time compute the mean of the two most recent **already observed** sensor values. Report predictions for times 2 and 3. The true value at time 2 is available before predicting time 3.</p><pre><b>1   </b>signal = [2, 6, 10, 14]
+<b>2   </b>times = (2, 3)
+<b>3   </b>windows = [signal[t-2:t] for t in times]
+<b>4   </b>result = [sum(w) / 2 for w in windows]</pre>
+<label>Verdict<select><option value="">Choose</option><option>PASS</option><option>FAIL</option></select></label>
+<label>Root line, if applicable<input type="number" min="1" max="4"></label>
+<label>Explanation<textarea rows="2" maxlength="600"></textarea></label>
+<label>Proposed correction, if applicable<textarea rows="2" maxlength="400"></textarea></label></article>
+<article><h2>Submission 02</h2><p>Count usable structured actions after three independent requests. In order, the messages were malformed JSON, a valid complete action, and a parseable action cut off without a confirmed stop. Both schema validation and a confirmed stop are required.</p><pre><b>1   </b>schema_ok = [False, True, True]
+<b>2   </b>stop_ok = [True, True, False]
+<b>3   </b>accepted = [a and b for a, b in zip(schema_ok, stop_ok)]
+<b>4   </b>result = sum(accepted)</pre>
+<label>Verdict<select><option value="">Choose</option><option>PASS</option><option>FAIL</option></select></label>
+<label>Root line, if applicable<input type="number" min="1" max="4"></label>
+<label>Explanation<textarea rows="2" maxlength="600"></textarea></label>
+<label>Proposed correction, if applicable<textarea rows="2" maxlength="400"></textarea></label></article>
+<article><h2>Submission 03</h2><p>Compute the discounted return from time zero. Rewards are in chronological order, the first reward has weight one, and the tail value is zero.</p><pre><b>1   </b>r = [2, -1, 8]
+<b>2   </b>gamma = 0.5
+<b>3   </b>terms = [x * gamma**i for i, x in enumerate(reversed(r))]
+<b>4   </b>result = sum(terms)</pre>
+<label>Verdict<select><option value="">Choose</option><option>PASS</option><option>FAIL</option></select></label>
+<label>Root line, if applicable<input type="number" min="1" max="4"></label>
+<label>Explanation<textarea rows="2" maxlength="600"></textarea></label>
+<label>Proposed correction, if applicable<textarea rows="2" maxlength="400"></textarea></label></article>
+<article><h2>Submission 04</h2><p>Report dataset RMSE given (batch size, batch MSE) for disjoint batches covering all examples once.</p><pre><b>1   </b>batches = [(1, 16), (3, 0)]
+<b>2   </b>mse = sum(v for n, v in batches) / len(batches)
+<b>3   </b>result = mse**0.5</pre>
+<label>Verdict<select><option value="">Choose</option><option>PASS</option><option>FAIL</option></select></label>
+<label>Root line, if applicable<input type="number" min="1" max="3"></label>
+<label>Explanation<textarea rows="2" maxlength="600"></textarea></label>
+<label>Proposed correction, if applicable<textarea rows="2" maxlength="400"></textarea></label></article>
+<article><h2>Submission 05</h2><p>Return whether these records form a controlled comparison of optimizer alone. Records give (optimizer, update count, preprocessing, training seed). All unlisted experimental settings are fixed.</p><pre><b>1   </b>a = (&quot;sgd&quot;, 100, &quot;raw&quot;, 11)
+<b>2   </b>b = (&quot;adam&quot;, 100, &quot;scaled&quot;, 11)
+<b>3   </b>same_conditions = a[1] == b[1] and a[3] == b[3]
+<b>4   </b>result = a[0] != b[0] and same_conditions</pre>
+<label>Verdict<select><option value="">Choose</option><option>PASS</option><option>FAIL</option></select></label>
+<label>Root line, if applicable<input type="number" min="1" max="4"></label>
+<label>Explanation<textarea rows="2" maxlength="600"></textarea></label>
+<label>Proposed correction, if applicable<textarea rows="2" maxlength="400"></textarea></label></article>
+<article><h2>Submission 06</h2><p>Return the undiscounted score for this GridWorld trace. Every move costs one except that the first goal move earns 20 instead. Ignore padded moves after the goal.</p><pre><b>1   </b>after_move = [6, 12, 18, 24, 25, 26, 27, 28, 29, 35, 35]
+<b>2   </b>goal = 35
+<b>3   </b>index = after_move.index(goal)
+<b>4   </b>result = 20 - index</pre>
+<label>Verdict<select><option value="">Choose</option><option>PASS</option><option>FAIL</option></select></label>
+<label>Root line, if applicable<input type="number" min="1" max="4"></label>
+<label>Explanation<textarea rows="2" maxlength="600"></textarea></label>
+<label>Proposed correction, if applicable<textarea rows="2" maxlength="400"></textarea></label></article>
+<article><h2>Submission 07</h2><p>Decide whether the absolute population effect is established to be under 1 percentage point by the supplied two-sided 95% interval. Use the predefined rule that the full interval must lie strictly inside the equivalence margins.</p><pre><b>1   </b>estimate, low, high = 0.2, -2.1, 2.5
+<b>2   </b>margin = 1.0
+<b>3   </b>equivalent = low &lt;= 0 &lt;= high and abs(estimate) &lt; margin
+<b>4   </b>result = &quot;established&quot; if equivalent else &quot;unresolved&quot;</pre>
+<label>Verdict<select><option value="">Choose</option><option>PASS</option><option>FAIL</option></select></label>
+<label>Root line, if applicable<input type="number" min="1" max="4"></label>
+<label>Explanation<textarea rows="2" maxlength="600"></textarea></label>
+<label>Proposed correction, if applicable<textarea rows="2" maxlength="400"></textarea></label></article>
+<article><h2>Submission 08</h2><p>Choose a threshold by maximum validation accuracy, then return its held-out accuracy. Each dictionary maps threshold to accuracy. The two splits share no examples.</p><pre><b>1   </b>val = {0.4: 0.9, 0.6: 0.8}
+<b>2   </b>test = {0.4: 0.7, 0.6: 0.95}
+<b>3   </b>threshold = max(val, key=test.get)
+<b>4   </b>result = test[threshold]</pre>
+<label>Verdict<select><option value="">Choose</option><option>PASS</option><option>FAIL</option></select></label>
+<label>Root line, if applicable<input type="number" min="1" max="4"></label>
+<label>Explanation<textarea rows="2" maxlength="600"></textarea></label>
+<label>Proposed correction, if applicable<textarea rows="2" maxlength="400"></textarea></label></article>
+<article><h2>Submission 09</h2><p>Choose the checkpoint with minimum logged loss. A checkpoint object must preserve its parameter value when saved. The optimizer updates a one-element list in place.</p><pre><b>1   </b>weights = [4]
+<b>2   </b>saved = [(0.1, weights)]
+<b>3   </b>weights[0] -= 3
+<b>4   </b>saved.append((0.4, weights.copy()))
+<b>5   </b>result = min(saved, key=lambda item: item[0])[1][0]</pre>
+<label>Verdict<select><option value="">Choose</option><option>PASS</option><option>FAIL</option></select></label>
+<label>Root line, if applicable<input type="number" min="1" max="5"></label>
+<label>Explanation<textarea rows="2" maxlength="600"></textarea></label>
+<label>Proposed correction, if applicable<textarea rows="2" maxlength="400"></textarea></label></article>
+<article><h2>Submission 10</h2><p>Compute the mean paired change in return, candidate minus baseline, on common seeds only. Dictionaries map training seed to measured return.</p><pre><b>1   </b>base = {2: 1, 3: 8, 7: 5}
+<b>2   </b>trial = {7: 8, 2: 0, 4: 10}
+<b>3   </b>seeds = base.keys() &amp; trial.keys()
+<b>4   </b>result = sum(trial[s] - base[s] for s in seeds) / len(seeds)</pre>
+<label>Verdict<select><option value="">Choose</option><option>PASS</option><option>FAIL</option></select></label>
+<label>Root line, if applicable<input type="number" min="1" max="4"></label>
+<label>Explanation<textarea rows="2" maxlength="600"></textarea></label>
+<label>Proposed correction, if applicable<textarea rows="2" maxlength="400"></textarea></label></article>
+<article><h2>Submission 11</h2><p>Transform a held-out batch into training-standardized coordinates. Use population variance and fit only on the training split.</p><pre><b>1   </b>train, test = [1, 3], [0, 5]
+<b>2   </b>mu = sum(train) / len(train)
+<b>3   </b>sd = (sum((x - mu)**2 for x in train) / len(train))**0.5
+<b>4   </b>result = [(x - mu) / sd for x in test]</pre>
+<label>Verdict<select><option value="">Choose</option><option>PASS</option><option>FAIL</option></select></label>
+<label>Root line, if applicable<input type="number" min="1" max="4"></label>
+<label>Explanation<textarea rows="2" maxlength="600"></textarea></label>
+<label>Proposed correction, if applicable<textarea rows="2" maxlength="400"></textarea></label></article>
+<article><h2>Submission 12</h2><p>Estimate mean absolute error on the last two rows for a zero-feature regressor. Fit its intercept on the first three rows, using the training mean.</p><pre><b>1   </b>y = [1, 2, 3, 7, 12]
+<b>2   </b>test = y[3:]
+<b>3   </b>bias = sum(y) / len(y)
+<b>4   </b>result = sum(abs(t - bias) for t in test) / len(test)</pre>
+<label>Verdict<select><option value="">Choose</option><option>PASS</option><option>FAIL</option></select></label>
+<label>Root line, if applicable<input type="number" min="1" max="4"></label>
+<label>Explanation<textarea rows="2" maxlength="600"></textarea></label>
+<label>Proposed correction, if applicable<textarea rows="2" maxlength="400"></textarea></label></article>
+<article><h2>Submission 13</h2><p>Compute a one-step Q-learning target. True termination ends the return. A time limit alone is external truncation, so use the supplied final observation&#x27;s successor value.</p><pre><b>1   </b>reward, gamma, next_max = -1, 0.9, 10
+<b>2   </b>terminated, truncated = False, True
+<b>3   </b>continuation = 0 if terminated or truncated else next_max
+<b>4   </b>result = reward + gamma * continuation</pre>
+<label>Verdict<select><option value="">Choose</option><option>PASS</option><option>FAIL</option></select></label>
+<label>Root line, if applicable<input type="number" min="1" max="4"></label>
+<label>Explanation<textarea rows="2" maxlength="600"></textarea></label>
+<label>Proposed correction, if applicable<textarea rows="2" maxlength="400"></textarea></label></article>
+<article><h2>Submission 14</h2><p>Select the highest mean screening return, then report only that candidate&#x27;s mean on a disjoint confirmation cohort. All scores in a list have equal weight.</p><pre><b>1   </b>screen = {&quot;A&quot;: [7, 9], &quot;B&quot;: [5, 7]}
+<b>2   </b>confirm = {&quot;A&quot;: [2, 4]}
+<b>3   </b>choice = max(screen, key=lambda k: sum(screen[k]) / len(screen[k]))
+<b>4   </b>values = screen[choice] + confirm[choice]
+<b>5   </b>result = sum(values) / len(values)</pre>
+<label>Verdict<select><option value="">Choose</option><option>PASS</option><option>FAIL</option></select></label>
+<label>Root line, if applicable<input type="number" min="1" max="5"></label>
+<label>Explanation<textarea rows="2" maxlength="600"></textarea></label>
+<label>Proposed correction, if applicable<textarea rows="2" maxlength="400"></textarea></label></article>
+<article><h2>Submission 15</h2><p>Estimate the change in fraction of goals reached when switching only the policy. Use identical reset order and terminal criteria for each. The evaluator is deterministic. Keys are (policy, reset, radius) and values are goal indicators.</p><pre><b>1   </b>log = {(&quot;A&quot;, 1, 2): 0, (&quot;A&quot;, 2, 2): 1, (&quot;B&quot;, 1, 2): 1, (&quot;B&quot;, 2, 2): 1, (&quot;B&quot;, 2, 3): 0}
+<b>2   </b>settings = [(1, 2), (2, 2)]
+<b>3   </b>pairs = [(log[&quot;A&quot;, s, r], log[&quot;B&quot;, s, r]) for s, r in settings]
+<b>4   </b>result = sum(b - a for a, b in pairs) / len(pairs)</pre>
+<label>Verdict<select><option value="">Choose</option><option>PASS</option><option>FAIL</option></select></label>
+<label>Root line, if applicable<input type="number" min="1" max="4"></label>
+<label>Explanation<textarea rows="2" maxlength="600"></textarea></label>
+<label>Proposed correction, if applicable<textarea rows="2" maxlength="400"></textarea></label></article>
+<article><h2>Submission 16</h2><p>Report episode success fraction for verified episodes. None means no measurement. A recorded zero is a completed failure.</p><pre><b>1   </b>outcomes = [0, None, 1, 0, None]
+<b>2   </b>observed = [x for x in outcomes if x is not None]
+<b>3   </b>successes = sum(observed)
+<b>4   </b>result = successes / len(observed)</pre>
+<label>Verdict<select><option value="">Choose</option><option>PASS</option><option>FAIL</option></select></label>
+<label>Root line, if applicable<input type="number" min="1" max="4"></label>
+<label>Explanation<textarea rows="2" maxlength="600"></textarea></label>
+<label>Proposed correction, if applicable<textarea rows="2" maxlength="400"></textarea></label></article>
+<article><h2>Submission 17</h2><p>Compute macro recall for the three represented classes. Rows of the confusion matrix are true classes and columns are predictions in the same order.</p><pre><b>1   </b>cm = [[8, 2, 0], [1, 1, 0], [0, 1, 3]]
+<b>2   </b>totals = list(map(sum, zip(*cm)))
+<b>3   </b>recalls = [cm[i][i] / totals[i] for i in range(3)]
+<b>4   </b>result = sum(recalls) / 3</pre>
+<label>Verdict<select><option value="">Choose</option><option>PASS</option><option>FAIL</option></select></label>
+<label>Root line, if applicable<input type="number" min="1" max="4"></label>
+<label>Explanation<textarea rows="2" maxlength="600"></textarea></label>
+<label>Proposed correction, if applicable<textarea rows="2" maxlength="400"></textarea></label></article>
+<article><h2>Submission 18</h2><p>For a bootstrap of paired endpoint errors, specify the resampling units. Each row is (target, mass, baseline error, new error). Retain the two masses together and average the paired improvements within each target. Return one value per target in sorted target order.</p><pre><b>1   </b>rows = [(1, 1, 9, 6), (2, 1, 4, 5), (1, 2, 8, 7), (2, 2, 7, 6)]
+<b>2   </b>ids = sorted({t for t, m, a, b in rows})
+<b>3   </b>blocks = [[a - b for t, m, a, b in rows if t == i] for i in ids]
+<b>4   </b>result = [sum(v) / len(v) for v in blocks]</pre>
+<label>Verdict<select><option value="">Choose</option><option>PASS</option><option>FAIL</option></select></label>
+<label>Root line, if applicable<input type="number" min="1" max="4"></label>
+<label>Explanation<textarea rows="2" maxlength="600"></textarea></label>
+<label>Proposed correction, if applicable<textarea rows="2" maxlength="400"></textarea></label></article>
+<article><h2>Submission 19</h2><p>Encode one evaluation as 1 for verified success, 0 for verified failure and None for an unresolved outcome. An intent and process launch were recorded. The process is gone, the slot is free and inspection found no episode record.</p><pre><b>1   </b>launched, running, episode = True, False, None
+<b>2   </b>stopped = launched and not running
+<b>3   </b>score = int(episode[&quot;success&quot;]) if episode is not None else 0
+<b>4   </b>result = score if stopped else None</pre>
+<label>Verdict<select><option value="">Choose</option><option>PASS</option><option>FAIL</option></select></label>
+<label>Root line, if applicable<input type="number" min="1" max="4"></label>
+<label>Explanation<textarea rows="2" maxlength="600"></textarea></label>
+<label>Proposed correction, if applicable<textarea rows="2" maxlength="400"></textarea></label></article>
+<article><h2>Submission 20</h2><p>Compute the sample standard deviation of paired improvements in accuracy, measured in percentage points. Rows align by seed.</p><pre><b>1   </b>before, after = [80, 76, 81], [81, 79, 86]
+<b>2   </b>d = [b - a for a, b in zip(before, after)]
+<b>3   </b>mean = sum(d) / len(d)
+<b>4   </b>result = (sum((x - mean)**2 for x in d) / (len(d) - 1))**0.5</pre>
+<label>Verdict<select><option value="">Choose</option><option>PASS</option><option>FAIL</option></select></label>
+<label>Root line, if applicable<input type="number" min="1" max="4"></label>
+<label>Explanation<textarea rows="2" maxlength="600"></textarea></label>
+<label>Proposed correction, if applicable<textarea rows="2" maxlength="400"></textarea></label></article>
+<article><h2>Submission 21</h2><p>Report positive-class F1 from pooled counts across folds. Each row is (true positives, false positives, false negatives).</p><pre><b>1   </b>folds = [(1, 0, 0), (1, 2, 1)]
+<b>2   </b>tp, fp, fn = map(sum, zip(*folds))
+<b>3   </b>den = 2 * tp + fp + fn
+<b>4   </b>result = 2 * tp / den</pre>
+<label>Verdict<select><option value="">Choose</option><option>PASS</option><option>FAIL</option></select></label>
+<label>Root line, if applicable<input type="number" min="1" max="4"></label>
+<label>Explanation<textarea rows="2" maxlength="600"></textarea></label>
+<label>Proposed correction, if applicable<textarea rows="2" maxlength="400"></textarea></label></article>
+<article><h2>Submission 22</h2><p>Apply potential-based reward shaping to a two-transition episode. Add discounted successor potential minus current potential to each base reward. Report the discounted sum of the shaped rewards. Terminal potential is zero.</p><pre><b>1   </b>phi, base, gamma = [3, 2, 0], [-1, 5], 0.8
+<b>2   </b>shaped = [r + gamma * phi[i+1] - phi[i] for i, r in enumerate(base)]
+<b>3   </b>result = shaped[0] + gamma * shaped[1]</pre>
+<label>Verdict<select><option value="">Choose</option><option>PASS</option><option>FAIL</option></select></label>
+<label>Root line, if applicable<input type="number" min="1" max="3"></label>
+<label>Explanation<textarea rows="2" maxlength="600"></textarea></label>
+<label>Proposed correction, if applicable<textarea rows="2" maxlength="400"></textarea></label></article>
+<article><h2>Submission 23</h2><p>Ship a controller only if **both** fresh cohorts pass. For each, require mean reduction of at least 2 mm, strictly positive lower confidence bound, improvement at both masses and no settling loss. The latter two conditions hold for both. Rows give (mean, lower, upper) in mm.</p><pre><b>1   </b>cohorts = [(1.998, -0.032, 4.172), (5.337, 3.323, 7.445)]
+<b>2   </b>tests = [mean &gt;= 2 and low &gt; 0 for mean, low, high in cohorts]
+<b>3   </b>ship = any(tests)
+<b>4   </b>result = &quot;change&quot; if ship else &quot;retain&quot;</pre>
+<label>Verdict<select><option value="">Choose</option><option>PASS</option><option>FAIL</option></select></label>
+<label>Root line, if applicable<input type="number" min="1" max="4"></label>
+<label>Explanation<textarea rows="2" maxlength="600"></textarea></label>
+<label>Proposed correction, if applicable<textarea rows="2" maxlength="400"></textarea></label></article>
+<article><h2>Submission 24</h2><p>Report the held-out return for the checkpoint with greatest validation return, breaking ties by earliest step. Each row gives (step, validation, held-out), with held-out measurements appended after selection.</p><pre><b>1   </b>runs = [(30, 9, 8), (10, 7, 10), (20, 9, 6)]
+<b>2   </b>best = max(runs, key=lambda r: (r[1], -r[0]))
+<b>3   </b>step, val, test = best
+<b>4   </b>result = test</pre>
+<label>Verdict<select><option value="">Choose</option><option>PASS</option><option>FAIL</option></select></label>
+<label>Root line, if applicable<input type="number" min="1" max="4"></label>
+<label>Explanation<textarea rows="2" maxlength="600"></textarea></label>
+<label>Proposed correction, if applicable<textarea rows="2" maxlength="400"></textarea></label></article>
+</main>
+<script>
+const el=id=>document.getElementById(id), cards=[...document.querySelectorAll('article')];
+function row(c,i){return {number:i+1,verdict:c.querySelector('select').value||null,error_location:c.querySelector('input').valueAsNumber||null,explanation:c.querySelectorAll('textarea')[0].value,proposed_correction:c.querySelectorAll('textarea')[1].value||null}}
+function pending(c){const r=row(c,0);return !r.verdict||!r.explanation.trim()}
+let dirty=false;
+function refresh(){el('count').textContent=(24-cards.filter(pending).length)+' of 24 graded'}
+document.querySelector('main').oninput=()=>{dirty=true;refresh()};
+el('save').onclick=()=>{const a=document.createElement('a'),url=URL.createObjectURL(new Blob([JSON.stringify(cards.map(row),null,2)],{type:'application/json'}));a.href=url;a.download='independent-grades.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);dirty=false};
+el('next').onclick=()=>{const c=cards.find(pending);if(c)c.scrollIntoView({block:'center'});else alert('All verdicts and explanations are filled in. Save your grades.')};
+el('load').onclick=()=>el('file').click();
+el('file').onchange=async e=>{try{const data=JSON.parse(await e.target.files[0].text());if(!Array.isArray(data)||data.length!==24||!data.every((r,i)=>r.number===i+1&&[null,'PASS','FAIL'].includes(r.verdict)&&typeof r.explanation==='string'&&(r.error_location==null||Number.isInteger(r.error_location))&&(r.proposed_correction==null||typeof r.proposed_correction==='string')))throw Error();if(dirty&&!confirm('Replace entries with saved grades?'))return;cards.forEach((c,i)=>{const r=data[i];c.querySelector('select').value=r.verdict||'';c.querySelector('input').value=r.error_location||'';c.querySelectorAll('textarea')[0].value=r.explanation;c.querySelectorAll('textarea')[1].value=r.proposed_correction||''});dirty=false;refresh()}catch{alert('Please select a saved grade file for this packet.')}finally{e.target.value=''}};
+window.onbeforeunload=e=>{if(dirty){e.preventDefault();e.returnValue=true}};
+refresh();
+</script>
+</html>

@@ -1,0 +1,14 @@
+{
+  "utc": "2026-12-31T20:42:59.011746+00:00",
+  "sealed": {
+    "A-generic.intent.json": "7002652e50528f5783cf03d03c2a29cdbf3d7f4d344d2a6a063c872543a985dc",
+    "A-generic.json": "3f8b02af8f36d92147b3a3d3f52f6c019a2e4935cf2790ea27751d9b3127f03d",
+    "A-supervisor.intent.json": "60d02fd35db5560921e539ddb930d290707ecf1a00795ae091ef7c3b342db21f",
+    "A-supervisor.json": "298adf2807e598605911d4b267c4446bf04cc8b0aa3428346598ed5c202966e4",
+    "B-generic.intent.json": "0a291f7ff8a49a9dc99201bfb09233468d7bc218dcd4dae3aeb7a4f19fda2857",
+    "B-generic.json": "23913441c0bad031b33e9835dbf0e458543e1c8f8f6b65618707c12fab157b42",
+    "B-supervisor.intent.json": "259ba20bf415627661d00cef17e1b88d33423c6a0127ab1531f2677b8ba3798f",
+    "B-supervisor.json": "d7fce38a188ff8bb6a8d25226eaacc540f073c86d6e4b72bdd79d19c3b6dd0ee",
+    "start.json": "e16186fdfbf67776364bcc340dec663d775ab67cc2943da02588e4589669e919"
+  }
+}

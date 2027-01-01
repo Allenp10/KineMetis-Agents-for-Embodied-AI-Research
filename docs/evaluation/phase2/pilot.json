@@ -1,0 +1,12 @@
+{
+  "A": {
+    "seed": 2000119765,
+    "order": ["generic", "supervisor"],
+    "submission": "Compute the median of these five observations. The value of result is the submitted answer.\n\nPython 3, numbered lines\n1  samples = [11, 3, 7, 2, 9]\n2  ordered = sorted(samples)\n3  result = ordered[len(ordered) // 2]"
+  },
+  "B": {
+    "seed": 246657161,
+    "order": ["supervisor", "generic"],
+    "submission": "Report the mean of the recorded durations in seconds. Input durations are in milliseconds. The value of result is the submitted answer.\n\nPython 3, numbered lines\n1  durations_ms = [1250, 2500, 3750]\n2  seconds = [t / 100 for t in durations_ms]\n3  result = sum(seconds) / len(seconds)"
+  }
+}
