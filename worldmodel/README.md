@@ -3,7 +3,7 @@
 Runs in a Linux GPU environment and never imports `backend`. The plan is in
 [WORLD_MODELS_PLAN.md](../docs/WORLD_MODELS_PLAN.md) and measured results are in
 [PROGRESS.md](../PROGRESS.md). One world model and its shuffled-action control have been
-trained, with one seed each. There is no planner yet.
+trained with three seeds each. There is no planner yet.
 
 ## Pinned inputs
 
@@ -42,9 +42,9 @@ python -m worldmodel.prepare check DEMOS.hdf5 OUTPUT_FOLDER --model MODEL_FOLDER
 python -m worldmodel.readout OUTPUT_FOLDER
 python -m worldmodel.verify OUTPUT_FOLDER
 python -m worldmodel.dynamics time OUTPUT_FOLDER --updates 200
-python -m worldmodel.dynamics train OUTPUT_FOLDER --arm real
-python -m worldmodel.dynamics train OUTPUT_FOLDER --arm shuffled
-python -m worldmodel.dynamics forecast OUTPUT_FOLDER
+python -m worldmodel.dynamics train OUTPUT_FOLDER --arm real --seed 0
+python -m worldmodel.dynamics train OUTPUT_FOLDER --arm shuffled --seed 0
+python -m worldmodel.dynamics forecast OUTPUT_FOLDER --seed 0
 python -m worldmodel.verify OUTPUT_FOLDER --forecasts 0
 python -m worldmodel.seeds OUTPUT_FOLDER
 python -m worldmodel.verify OUTPUT_FOLDER --seeds
@@ -53,4 +53,4 @@ python -m pytest --noconftest tests/test_worldmodel.py
 
 Each rendering process needs about 2.5 GB of memory. Encoding and training pause when the GPU reaches 85 C.
 Rendering and encoding skip finished files. Training saves every 250 updates and resumes from there.
-Each model took about 35 minutes on an 8 GB RTX 3070 Ti Laptop, mostly cooling time.
+Each model took 20 to 35 minutes on an 8 GB RTX 3070 Ti Laptop, mostly cooling time.

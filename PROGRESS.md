@@ -8,6 +8,34 @@
 
 ## Verified locally on Windows
 
+### World models M1, part 5: the result over three training seeds (1 January 2027)
+
+Development result on one task and eight validation demonstrations. The test split stayed sealed. The agents have not reviewed it yet.
+
+- **The result holds: the model uses the actions in all three seeds.** The rule was pushed in `1a381ca` before seeds 1 and 2 were scored. Seed 0 had already been seen. The rule needs a lower error than the shuffled-action control in every seed, and a 95% interval of the seed-averaged difference that excludes zero.
+
+| Bowl error at 10 steps while it moves, 564 windows | Seed 0 | Seed 1 | Seed 2 |
+|---|---|---|---|
+| Trained on real actions | 11.03 mm | 11.27 mm | 10.81 mm |
+| Trained on shuffled actions | 15.02 mm | 16.32 mm | 15.40 mm |
+| Difference | -4.00 mm | -5.05 mm | -4.59 mm |
+
+| Average over seeds, while the bowl moves | 1 step | 5 steps | **10 steps (main)** | 25 steps |
+|---|---|---|---|---|
+| Real minus shuffled | -0.33 mm | -2.00 mm | **-4.55 mm** | -9.29 mm |
+| 95% interval over demonstrations | -0.49 to -0.16 | -3.35 to -0.82 | **-6.34 to -3.02** | -11.79 to -6.60 |
+| 95% interval over seeds | -0.41 to -0.26 | -2.82 to -1.19 | **-5.86 to -3.23** | -10.59 to -7.99 |
+
+- Errors are per coordinate. For comparison at 10 steps, assuming the bowl stays still gives 41.41 mm and the reader shown the true future frame gives 10.00 mm.
+- The real-action model was better in all eight demonstrations in every seed. `demo_49` stayed the worst, at 21.5 to 23.0 mm.
+- **Correction to part 4.** Seed 0 was slightly worse than its control while the bowl was still. That did not repeat. Over three seeds the difference changes sign, and its average is within 0.1 mm of zero at every horizon.
+- Given the wrong actions, the real-action models had 10-step errors of 24.4 to 26.1 mm.
+- **Still not shown.** One task, one camera and eight demonstrations. The seeds share the same training data, position readers and validation windows, so they only test training randomness. No new actions have been checked against the simulator.
+- `worldmodel/verify.py` recomputed the moving-bowl errors of seeds 1 and 2, the three-seed differences and the decision with no mismatch. It does not cover still-bowl, arm or feature errors.
+- Training and scoring four models took 85 minutes including cooling, about 20 minutes per model. Seed 0 took about 35 minutes per model.
+- SHA-256, files on the Linux drive only: `real-1.pt` `fb175336b9694d1e5b46edbfec5d2a9b9757c327aeae7f313d3dc0aad205af9a`, `shuffled-1.pt` `f6b88fe3ec503ee675165b168b4bb37ac91180c11e1b2b9ac781edc248240cbe`, `real-2.pt` `295cb7c4d03df1e29c33a2dd6e3f9b33d60511a073d57e857eada361834db8fb`, `shuffled-2.pt` `4184897cc70e5fe7897792bf8aee98f7321a8865d30d8c11e8b89694e244b017`, `forecasts-1.npz` `9275f4b6dc69f4878766991da547691b40ffb0b952c7a058336f6f76eb63140f`, `forecasts-2.npz` `1a82c5cf3440c89e0a5bc785cccb469ca85dcbdad06105f2360f7a05d34e9348`, `seeds.json` `15bcbbda12ff1831607fc57ceefa4b0792ec908cc02127e17008f75ac83cea19`.
+- **Tests.** The 124 existing tests, Ruff, TypeScript and the Vite production build pass on Windows. The 17 world model tests pass in the Linux environment.
+
 ### World models M1, part 4: first world model against a shuffled-action control (1 January 2027)
 
 First signal from one training seed, one task and eight validation demonstrations. Not a finding yet. The test split stayed sealed.
