@@ -33,5 +33,11 @@ Packages are those of the LIBERO runner, plus `h5py` 3.16.0.
 python -m worldmodel.measure MODEL_FOLDER VIDEO
 python -m worldmodel.contract DEMOS.hdf5 TASK.bddl OUTPUT_FOLDER
 python -m worldmodel.replay DEMOS.hdf5 TASK.bddl --part 0 --parts 4
+python -m worldmodel.prepare render DEMOS.hdf5 OUTPUT_FOLDER --bddl TASK.bddl --part 0 --parts 2
+python -m worldmodel.prepare encode DEMOS.hdf5 OUTPUT_FOLDER --model MODEL_FOLDER
+python -m worldmodel.prepare check DEMOS.hdf5 OUTPUT_FOLDER --model MODEL_FOLDER
 python -m pytest --noconftest tests/test_worldmodel.py
 ```
+
+Each rendering process needs about 2.5 GB of memory. Encoding pauses when the GPU reaches 85 C.
+Both steps skip finished files, so a stopped run can continue.

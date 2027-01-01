@@ -42,11 +42,13 @@ def localise(xml, assets):
 class Replayer:
     """One simulator instance that can load any demonstration's exact scene."""
 
-    def __init__(self, bddl, size=None):
+    def __init__(self, bddl, size=None, names=None):
         """Leave size unset for physics only, which skips all rendering."""
         from libero.libero.envs.env_wrapper import ControlEnv
 
         cameras = {"camera_heights": size, "camera_widths": size} if size else {}
+        if names:
+            cameras["camera_names"] = names
         self.env = ControlEnv(
             bddl_file_name=str(bddl),
             has_offscreen_renderer=bool(size),

@@ -8,6 +8,16 @@
 
 ## Verified locally on Windows
 
+### World models M1, part 2: rendered frames and V-JEPA 2 features (31 December 2026)
+
+Nothing has been trained. The eight test demonstrations were not rendered or encoded.
+
+- **Rendered** 42 training and validation demonstrations (4,946 frames) at 256 pixels from saved states, in 509 seconds with two CPU processes. Each process needs about 2.5 GB. A first attempt with four nearly exhausted the 7.5 GB available to Linux and was stopped. Its eight finished files were identical to the later ones.
+- **Encoded** every frame with V-JEPA 2 in `float32`. All 256 patch features per frame are stored as `float16`. Frames and features take 2.9 GB, outside the repository.
+- **Checked.** All file hashes match the manifest. One frame per demonstration was encoded again on its own and matched the stored features (lowest cosine 1.0 to six places). In all 42 demonstrations the stored LIBERO images fit the render one step later better than the same step, which extends the earlier three-demonstration timing check.
+- **Heat limits this laptop.** The GPU reached 93 C and dropped to 210 MHz during the first 20 demonstrations. The encoder now waits at 85 C and resumes at 75 C. For the other 22 it ran at 35 frames per second but spent 990 of 1,088 seconds waiting. Training time must be estimated from sustained speed, not short tests.
+- **Tests.** The 124 existing tests and Ruff pass on Windows. The nine world model tests pass in the Linux environment.
+
 ### World models M1, part 1: data and encoder checks (31 December 2026)
 
 M1 is not complete. No world model has been trained, and there is no forecast, demo page or agent round yet. The test split (8 of 50 demonstrations) was not opened by any check.

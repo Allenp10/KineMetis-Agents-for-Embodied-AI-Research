@@ -77,3 +77,40 @@ def test_recorded_scene_paths_point_to_local_files():
 
     xml = '<a file="/Users/x/libero-dev/chiliocosm/assets/b/c.msh"/><d file="/local/e.stl"/>'
     assert localise(xml, "/s") == '<a file="/s/b/c.msh"/><d file="/local/e.stl"/>'
+
+
+def test_image_gap_is_lower_at_the_true_offset(tmp_path):
+    from worldmodel import prepare
+
+    rendered = np.random.default_rng(0).integers(0, 256, (6, 8, 8, 3), dtype=np.uint8)
+    small = prepare.halve(rendered)
+    stored = np.concatenate([small[1:], small[-1:]])
+    same, late = prepare.image_gap(stored, rendered)
+    assert late == 0 and same > 1
+
+
+def test_stopped_write_leaves_no_finished_file(tmp_path):
+    from worldmodel import prepare
+
+    def stop(path):
+        path.write_text("half")
+        raise RuntimeError
+
+    with pytest.raises(RuntimeError):
+        prepare.finish(tmp_path / "a.npy", stop)
+    assert not (tmp_path / "a.npy").exists()
+
+
+def test_hot_gpu_pauses_until_cool():
+    from worldmodel import prepare
+
+    def reader(*values):
+        return iter(values).__next__
+
+    def skip(_):
+        return None
+
+    assert prepare.cool(reader(80), skip) == (80, 0)
+    assert prepare.cool(reader(90, 82, 76, 75), skip) == (90, 15)
+    with pytest.raises(RuntimeError):
+        prepare.cool(lambda: 95, skip, limit=10)
