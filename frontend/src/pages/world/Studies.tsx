@@ -234,9 +234,9 @@ function Study({
   );
 }
 
+// A hot GPU needs longer breaks. The slowest run so far took a third longer than the estimate.
 const suggested = (o: Option) =>
-  Math.ceil((o.fixed_seconds + o.seconds_per_update * o.updates) / 600) * 10 +
-  10;
+  Math.ceil((o.fixed_seconds + o.seconds_per_update * o.updates) / 450) * 10;
 
 function NewStudy({ options }: { options: Option[] }) {
   const { act, error } = useApp();

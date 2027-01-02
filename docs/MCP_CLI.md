@@ -56,7 +56,7 @@ One command starts a whole study. KineMetis plans it, trains both models for thr
 Practice data is made up, needs no GPU and takes about five minutes. Use `practice_random` for a case that should find no clear winner. Real recordings need a GPU limit and its approval:
 
 ```powershell
-.\kinemetis.cmd research run --protocol world_study --data table_center --gpu-minutes 190 --allow-gpu
+.\kinemetis.cmd research run --protocol world_study --data table_center --gpu-minutes 230 --allow-gpu
 ```
 
 Optional settings are `--seeds 0 1 2` and `--updates`, the most training updates per model. The agents may lower the updates to fit the limit, never raise them. At the limit the study pauses and keeps its checkpoint. Only one study can be open at a time.

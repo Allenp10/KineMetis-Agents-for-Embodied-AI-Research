@@ -101,7 +101,7 @@ Closed in step 1: GitHub's checks now lint and test the research code and run th
 
 | Decision | Recommendation | Needed by |
 |---|---|---|
-| Reproduce the three-seed result through the app | Yes, with a limit of 190 GPU minutes. It finishes step 1. | Now |
+| Reproduce the three-seed result through the app | Yes, with a limit of 230 GPU minutes. The estimate is 172, and a hot GPU has needed a third longer. It finishes step 1. | Now |
 | A second place for the trained models, features and forecasts, about 3 GB | An external drive or your own cloud storage. They are too large for GitHub. | Soon |
 | How to get around the reader limit | Make 25 steps the main measure for the encoder comparison and try a better reader, both fixed before any DINOv2 score exists | Step 2 |
 | Download DINOv2 (1.2 GB) and more LIBERO tasks (about 0.6 GB each) | Yes, at least two more tasks, one kept only for confirming wins | Steps 2 and 3 |
