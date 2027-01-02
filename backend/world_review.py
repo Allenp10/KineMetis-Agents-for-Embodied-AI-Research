@@ -6,7 +6,8 @@ for now: they follow the fixed rules below and make no judgement of their own.
 
 `create` reviews the forecasts on the World Models page. `world_study` uses the same checks,
 statements and report for a study that it ran from the start. Every result compares two versions
-of a model that differ in one setting, and a lead above zero favors the candidate.
+of a model that differ in one setting, and a lead above zero favors the candidate. One study can
+only say that a version looks better. Whether an idea is confirmed is for `campaign` to say.
 """
 
 import array
@@ -91,7 +92,7 @@ def squares(export, horizons, folder):
         for h in horizons
     }
     for r in export.recordings:
-        raw, _ = world.file(r.paths.name, folder)
+        raw, _ = world.file(r.paths.name, folder, export.split)
         if len(raw) != shape * r.starts * export.horizon * 12 or any(
             len(row) != 6 for row in r.positions + r.readers[0] + r.readers[1]
         ):
@@ -151,9 +152,9 @@ def rms(sums, counts, pick, seed):
     )
 
 
-def measure(folder=None):
+def measure(folder=None, split="validation"):
     """Recompute the result from hash-checked files. Raises ValueError on any mismatch."""
-    export, sha = world.read(folder)
+    export, sha = world.read(folder, split)
     if not export:
         raise ValueError("No saved forecasts.")
     horizons = sorted(int(h) for h in export.results)
@@ -234,7 +235,7 @@ def measure(folder=None):
                     "The recomputed decision differs from the reported one."
                 )
             outcome = "Tied"
-    if world.read(folder)[1] != sha:
+    if world.read(folder, split)[1] != sha:
         raise ValueError("Saved forecasts changed during the check.")
     return {
         "manifest": sha,
@@ -337,12 +338,27 @@ def readers(v):
 
 
 def scope(v):
-    return f"one task, one camera and {v['recordings']} validation recordings"
+    count = f" and {v['recordings']} validation recordings"
+    if "test" in v:
+        count = f", {v['recordings']} validation and {v['test']['recordings']} test recordings"
+    return f"one task, one camera{count}"
 
 
-def finding(v):
+def role(t):
+    """What a study is for in a campaign: "try", "repeat" or nothing."""
+    return (t["research"].get("campaign") or {}).get("role")
+
+
+def finding(v, role=None):
     v = current(v)
-    return f"{claim(v)}{readers(v)} Limited to {scope(v)}."
+    text = f"{claim(v)}{readers(v)} Limited to {scope(v)}."
+    if role == "repeat":
+        text = f"Repeat with new seeds on new recordings. {text}"
+        if "test" in v:
+            text += f" On the test recordings alone: {claim(v['test'])}"
+    elif v["outcome"] != "Tied":
+        text += " It has not been repeated on new recordings, so it is not confirmed."
+    return text
 
 
 def scripted(t, kind, _):
@@ -406,14 +422,21 @@ def scripted(t, kind, _):
             decision="accept",
             summary="The limited claim matches the recomputed result. Other tasks, cameras and planning remain open.",
         )
+    status = "The test recordings stay sealed, so this is a development result."
+    if "test" in v:
+        status = "The test recordings were opened once, after the repeat held."
     return Verdict(
-        summary=f"Accepted for {scope(v)} only. The controller recomputed the errors and the decision from the saved paths, and both matched. The test recordings stay sealed, so this is a development result.",
+        summary=f"Accepted for {scope(v)} only. The controller recomputed the errors and the decision from the saved paths, and both matched. {status}",
         decision="accept",
-        next_experiment=following(v),
+        next_experiment=following(v, role(t)),
     )
 
 
-def following(v):
+def following(v, role=None):
+    if role == "try":
+        return "None for now. When every try is done, the campaign repeats the best one on new recordings."
+    if role == "repeat":
+        return "None for now. The campaign decides by the rules that were fixed before it started."
     if v["synthetic"]:
         return "Run the same study on real robot recordings. Practice data only tests the machinery."
     if v["compare"] == "actions":
@@ -432,6 +455,8 @@ def source():
         "world.py",
         "world_review.py",
         "world_study.py",
+        "openings.py",
+        "rules.py",
     )
     here = Path(__file__).parent
     return verification.digest(b"\0".join((here / n).read_bytes() for n in names))
@@ -467,9 +492,33 @@ def create(e):
     )
 
 
+def numbers(r, v):
+    """A table with every training run, and one line that sums it up."""
+    first, second = (v["models"][k]["label"] for k in ARMS)
+    runs = zip(
+        r["config"]["seeds"],
+        v["candidate_mm"],
+        v["baseline_mm"],
+        v["differences"],
+        strict=True,
+    )
+    rows = [
+        f"| {seed} | {a:.2f} mm | {b:.2f} mm | {d:+.2f} mm |" for seed, a, b, d in runs
+    ]
+    return [
+        "\n".join(
+            [f"| Seed | {first} | {second} | Lead |", "|---|---|---|---|", *rows]
+        ),
+        f"{v['outcome']}. Mean lead {v['delta']:+.2f} mm, 95% interval {v['interval'][0]:.2f} to {v['interval'][1]:.2f} mm over {v['recordings']} recordings and {v['windows']} windows, {v['horizon']} steps ahead.",
+    ]
+
+
 def report(t, extra=()):
     r = t["research"]
     v = r["verified"]
+    opened = []
+    if "test" in v:
+        opened = ["## Test recordings, opened once", *numbers(r, v["test"])]
     lines = [
         "# " + t["objective"],
         *(["Synthetic test data. Every number is made up."] if v["synthetic"] else []),
@@ -477,24 +526,9 @@ def report(t, extra=()):
         r["method"],
         *extra,
         "## Controller measurements",
-        "\n".join(
-            [
-                f"| Seed | {v['models']['candidate']['label']} | {v['models']['baseline']['label']} | Lead |",
-                "|---|---|---|---|",
-                *(
-                    f"| {seed} | {a:.2f} mm | {b:.2f} mm | {d:+.2f} mm |"
-                    for seed, a, b, d in zip(
-                        r["config"]["seeds"],
-                        v["candidate_mm"],
-                        v["baseline_mm"],
-                        v["differences"],
-                        strict=True,
-                    )
-                ),
-            ]
-        ),
-        f"{v['outcome']}. Mean lead {v['delta']:+.2f} mm, 95% interval {v['interval'][0]:.2f} to {v['interval'][1]:.2f} mm over {v['recordings']} recordings and {v['windows']} windows, {v['horizon']} steps ahead.",
+        *numbers(r, v),
         f"On true frames the position reader is off by {v['reader_mm']['candidate']:.2f} mm for the first and {v['reader_mm']['baseline']:.2f} mm for the second. No forecast can look better than that.",
+        *opened,
         "## Engineer",
         r["analysis"]["summary"],
         r["analysis"]["limitation"],
@@ -510,13 +544,18 @@ def report(t, extra=()):
     return clean("\n\n".join(lines))
 
 
-def bundle_files(e, t, folder=None):
+def bundle_files(e, t):
     """Report, evidence and manifest, after repeating every check."""
+    if not same(measure(), t["research"]["verified"]):
+        raise ValueError("Measurements changed")
+    return papers(e, t, world.folder())
+
+
+def papers(e, t, folder):
+    """Report, evidence and manifest of a result whose measurements were just repeated."""
     r = t["research"]
     negotiation.verify(e, t)
-    if not same(measure(folder), r["verified"]):
-        raise ValueError("Measurements changed")
-    manifest = ((folder or world.folder()) / "manifest.json").read_bytes()
+    manifest = (folder / "manifest.json").read_bytes()
     if verification.digest(manifest) != r["verified"]["manifest"]:
         raise ValueError("Forecasts changed")
     return {
@@ -534,7 +573,7 @@ CONTRACT = study.Contract(
     prepare=lambda *_: None,
     start=lambda *_: None,
     verify=lambda *_: measure(),
-    outcome=finding,
+    outcome=lambda _, v: finding(v),
     report=lambda t: report(t),
     script=lambda *a: scripted(*a),
     source=source,

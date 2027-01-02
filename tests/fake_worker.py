@@ -3,7 +3,9 @@
     python fake_worker.py JOB.json BEHAVIOR.json
 
 It prints the same lines as worldmodel.job and writes small made-up files. The behavior file
-maps a job file's name, such as "train-candidate-0-1", to what goes wrong in that attempt.
+maps a job file's name, such as "train-candidate-0-1", to what goes wrong in that attempt. With
+"@3" at the end, only the study whose first seed is 3 is meant. For an export it can also say how
+the comparison ends: "better", "tied", "worse" or "luck", where one training run makes the lead.
 """
 
 import hashlib
@@ -18,9 +20,13 @@ from world_fixture import write  # noqa: E402
 
 path = Path(sys.argv[1])
 job = json.loads(path.read_text())
-act = json.loads(Path(sys.argv[2]).read_text()).get(path.stem, "")
+acts = json.loads(Path(sys.argv[2]).read_text())
+act = acts.get(f"{path.stem}@{job['seeds'][0]}", acts.get(path.stem, ""))
 made = Path("linux")
 made.mkdir(exist_ok=True)
+kept = job["data"].endswith("kept")
+part = f"{job['part']}/" if job["part"] else ""
+Path(job["part"]).mkdir(exist_ok=True)
 
 
 def sha(file):
@@ -76,49 +82,67 @@ elif job["stage"] == "train":
                 tell("alive")
                 time.sleep(0.05)
     files[f"{name}.pt"] = save(f"{name}.pt", f"{name} trained")
+elif job["stage"] == "unseal":
+    if not kept or job["opening"]["task"] != job["study"]:
+        fail("sealed")
+    files["test/data.json"] = save("test/data.json", "opened")
+    for name in job["inputs"]:
+        if name.endswith(".pt"):
+            files[f"test/{name}"] = save(f"test/{name}", (made / name).read_text())
 elif job["stage"] == "forecast":
     for end in ("npz", "json"):
-        file = f"forecasts-{job['seed']}.{end}"
+        file = f"{part}forecasts-{job['seed']}.{end}"
         files[file] = save(file, file)
 elif job["stage"] == "score":
-    text = json.dumps({"seeds": job["seeds"], "main": job["main"]})
-    files["seeds.json"] = save("seeds.json", text)
+    text = json.dumps({"seeds": job["seeds"], "main": job["main"], "part": part})
+    files[f"{part}seeds.json"] = save(f"{part}seeds.json", text)
 elif job["stage"] == "recheck":
-    receipt = json.dumps({"seeds_sha256": sha(made / "seeds.json")})
-    files["seeds.json"] = sha(made / "seeds.json")
-    files["seeds-checked.json"] = save("seeds-checked.json", receipt)
+    scores, receipt = f"{part}seeds.json", f"{part}seeds-checked.json"
+    files[scores] = sha(made / scores)
+    files[receipt] = save(receipt, json.dumps({"seeds_sha256": files[scores]}))
     for file in files:
         Path(file).write_bytes((made / file).read_bytes())
 else:
     good, poor = (4, 4, 4), (14, 14, 14)
-    sides = (good, poor) if job["compare"] != "encoder" else (poor, good)
-    if job["data"] == "practice_random":
-        sides = (poor, poor)
+    ends = {
+        "better": (good, poor),
+        "tied": (poor, poor),
+        "worse": (poor, good),
+        "luck": (good, (5, 5, 14)),
+    }
+    usual = "worse" if job["compare"] == "encoder" else "better"
+    if job["data"].startswith("practice_random"):
+        usual = "tied"
+    sides = ends.get(act, ends[usual])
     seeds = [7, 8, 9] if act == "other seeds" else job["seeds"]
     versions = job["versions"]
     if act == "other settings":
         versions["baseline"]["history"] = 5
     first = 3 if act == "other start" else job["first"]
     manifest = write(
-        Path("forecasts"),
+        Path(f"{part}forecasts"),
         *sides,
         seeds=seeds,
         compare=job["compare"],
         versions=versions,
         first=first,
+        split="test" if part else "validation",
+        pictures=not kept,
     )
-    manifest["synthetic"] = job["data"] != "table_center"
-    manifest["hashes"]["results"] = job["inputs"]["seeds.json"]
+    manifest["synthetic"] = job["data"].startswith("practice")
+    manifest["hashes"]["results"] = job["inputs"][f"{part}seeds.json"]
     manifest["hashes"] |= {
-        file[:-3]: value for file, value in job["inputs"].items() if file[-3:] == ".pt"
+        file[len(part) : -3]: value
+        for file, value in job["inputs"].items()
+        if file.startswith(part) and file[-3:] == ".pt"
     }
     if act == "wrong number":
         manifest["results"][str(job["main"])]["candidate_mm"][0] -= 1
     if act == "other model":
         manifest["hashes"]["candidate-1"] = "0" * 64
-    target = Path("forecasts/manifest.json")
+    target = Path(f"{part}forecasts/manifest.json")
     target.write_text(json.dumps(manifest))
-    files["forecasts-manifest.json"] = sha(target)
+    files[f"{part}forecasts-manifest.json"] = sha(target)
 if act == "change order":
     Path("jobs/check-1.json").write_text("{}")
 if act == "change code":

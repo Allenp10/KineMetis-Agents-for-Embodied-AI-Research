@@ -16,11 +16,16 @@ Linux environment. No GPU, no model provider and no operator data are used.
     encoders  started from the command line. The new encoder is a blurred one, so the finding
               must be that it predicts worse
     agents    the engineer asks for other settings than usual. The finished models must have them
+    useless   a campaign from the command line. It tries an idea that cannot help three times,
+              with settings for which one try looks better by luck. It must not be confirmed
+    helps     a campaign started over MCP, with an idea that helps. It must be confirmed, and the
+              test recordings of the second set must be opened exactly once
 """
 
 import json
 import os
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -37,7 +42,7 @@ sys.path.insert(0, str(ROOT))
 from backend import benchmarks, lifecycle  # noqa: E402
 from backend.security import operator_token  # noqa: E402
 
-LIMIT = 1500  # seconds for one case
+LIMIT = 1500  # seconds for one study
 
 
 def linux(script, *args):
@@ -117,16 +122,21 @@ class Controller:
         tasks = self.client.get("/api/state").json()["tasks"]
         return next(t for t in tasks if t["id"] == key)
 
-    def wait(self, key, ready):
-        end = time.monotonic() + LIMIT
+    def wait(self, key, ready, studies=1):
+        end = time.monotonic() + LIMIT * studies
         while time.monotonic() < end:
             if ready(t := self.study(key)):
                 return t
             time.sleep(0.25)
         raise RuntimeError(f"Still waiting in phase {t['research']['phase']}.")
 
-    def finish(self, key):
-        return self.wait(key, lambda t: t["state"] in lifecycle.STOP)
+    def finish(self, key, studies=1):
+        return self.wait(key, lambda t: t["state"] in lifecycle.STOP, studies)
+
+    def family(self, key):
+        """This study or campaign, and every study that belongs to it."""
+        tasks = self.client.get("/api/state").json()["tasks"]
+        return [key, *(t["id"] for t in tasks if t.get("parent") == key)]
 
     def crash(self):
         """Kill the controller and nothing else, as the Task Manager would."""
@@ -287,16 +297,74 @@ def agents(c, key):
     return t
 
 
+# With these settings, the second try looks better by luck. They were picked for that, by training
+# on the recordings of the search only. What the repeat would measure was not known. See PROGRESS.md.
+USELESS = ["--history", "1", "--recordings", "4", "--tries", "3", "--seed", "7"]
+
+
+def openings(c, key):
+    """What the permanent table says about a campaign, in order."""
+    db = sqlite3.connect(
+        f"file:{(c.folder / 'control.db').as_posix()}?mode=ro", uri=True
+    )
+    sql = "SELECT step FROM openings WHERE campaign=? ORDER BY created"
+    steps = [step for (step,) in db.execute(sql, (key,))]
+    db.close()
+    return steps
+
+
+def useless(c, key):
+    t = c.finish(key, studies=4)
+    r = t["research"]
+    expect(t["state"] == "COMPLETED", t["gate"])
+    expect(r["conclusion"] != "confirmed", r["finding"])
+    expect(not r["finding"].startswith("Confirmed"), r["finding"])
+    expect(
+        len(r["tries"]) == 3 and all("result" in x for x in r["tries"]), "No result."
+    )
+    # Which try is lucky depends on how a processor rounds. Each step needs the one before it.
+    lucky = any(x["status"] == "looks better" for x in r["tries"])
+    held = lucky and r["repeat"]["status"] == "looks better"
+    wanted = ["repeat"] * lucky + ["test"] * held
+    expect(openings(c, key) == wanted, f"{openings(c, key)} instead of {wanted}.")
+    return t
+
+
+def helps(c, key):
+    t = c.finish(key, studies=3)
+    r = t["research"]
+    expect(t["state"] == "COMPLETED", t["gate"])
+    expect(r["conclusion"] == "confirmed", r["finding"])
+    expect(openings(c, key) == ["repeat", "test"], "They were not opened exactly once.")
+    again = r["repeat"]["task"]
+    stages = [j["stage"] for j in c.study(again)["research"]["jobs"]]
+    expect(stages.count("unseal") == 1, f"The repeat ran {stages}.")
+    # Nobody can look at those recordings, or start something else on them.
+    shown = c.client.get(f"/api/world-model?study={again}").status_code
+    asked = {"data": "practice_kept"}
+    started = c.client.post("/api/world-model/studies", json=asked).status_code
+    expect((shown, started) == (404, 422), f"They can be used: {shown}, {started}.")
+    bundle = c.client.get(f"/api/research/{key}/bundle")
+    expect(bundle.status_code == 200, "The finished campaign could not be exported.")
+    return t
+
+
 def start(c, name):
-    """Send the one request that starts a study and return its ID."""
-    study = ["--data", "practice_random" if name == "random" else "practice"]
+    """Send the one request that starts a study or a campaign, and return its ID."""
+    random_data = name in ("random", "useless")
+    study = ["--data", "practice_random" if random_data else "practice"]
     if name in ("broken", "encoders"):
         command = ["research", "run", "--protocol", "world_study", *study]
         if name == "encoders":
             command += ["--compare", "encoder", "--candidate", "blurred"]
-    elif name == "random":
+    elif name == "useless":
+        command = ["research", "run", "--protocol", "world_campaign", *study, *USELESS]
+    elif name in ("random", "helps"):
+        kind = "world_study" if name == "random" else "world_campaign"
         command = ["mcp", "call", "run_study", "--role", "engineer", *study]
-        command += ["--allow-study", "world_study", "--grant-id", "check-random-001"]
+        command += ["--allow-study", kind, "--grant-id", f"check-{name}-001"]
+        if name == "helps":
+            command += ["--tries", "1"]
     else:
         made = c.client.post("/api/world-model/studies", json={"data": study[1]})
         made.raise_for_status()
@@ -320,6 +388,8 @@ CASES = {
     "tampered": tampered,
     "encoders": encoders,
     "agents": agents,
+    "useless": useless,
+    "helps": helps,
 }
 
 
@@ -340,13 +410,17 @@ def run(name):
         }
         if name in ("plain", "broken"):
             row["weights"] = weights(key)
+        if "tries" in r:
+            row["tries"] = [x["status"] for x in r["tries"]]
+            row["conclusion"] = r["conclusion"]
         return row
     except Exception as problem:
         return {"case": name, "passed": False, "problem": str(problem)[:600]}
     finally:
+        made = c.family(key) if key else []
         c.close()
-        if key:
-            linux('rm -rf "$base/studies/$1"', key)
+        for study in made:
+            linux('rm -rf "$base/studies/$1"', study)
         shutil.rmtree(folder, ignore_errors=True)
 
 

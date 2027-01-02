@@ -76,6 +76,26 @@ The agents choose the settings that you leave out, within limits that the contro
 
 `research status TASK_ID` shows the current job, its progress, the GPU time used and, at the end, the scores and the finding in one sentence. Pause, resume and cancel are on the World Models page. The study needs the [Linux environment](../worldmodel/README.md#run-a-study).
 
+## Run a campaign
+
+If you try often enough, something will look better by luck. So a single study can only say that a version *looks better*. A campaign can say that it is *confirmed*. It makes a fixed number of tries, repeats the best one with new seeds on recordings that no search may use, and only if that holds opens the test recordings of that set, once.
+
+```powershell
+.\kinemetis.cmd research run --protocol world_campaign --data practice --tries 3
+```
+
+This one takes up to about 25 minutes. A campaign takes the options of a study except `--seeds`, and three of its own:
+
+| Option | Meaning |
+| --- | --- |
+| `--tries 3` | Number of full studies, 1 to 20. Every one counts, also if it fails. |
+| `--confirm TASK_ID` | Skip the search and repeat this finished study, which must have looked better. Each study can be repeated once. |
+| `--seed 0` | First training seed. Every try uses three seeds of its own. By default it starts after the last seed used on these recordings. |
+
+The command line tries one idea. The World Models page can take up to six, in turn. The number of tries, the ideas, the seeds and the GPU limit cannot be changed after the start, and the agents take no part in the decision. No option selects the kept recordings or opens the test recordings.
+
+A campaign on real recordings needs a second prepared task. There is none yet, so for now it refuses `table_center`.
+
 ## Connect MCP
 
 Generate a local configuration for your MCP host or inspect available tools with the bundled client.
@@ -93,23 +113,23 @@ The first command prints a JSON `mcpServers` entry containing absolute paths and
 | --- | --- | --- |
 | `compute_status` | Both roles | Active wall time, GPU slot time and recent intervals |
 | `budget_status` | Both roles | Project, day and role balances |
-| `list_tasks` | Both roles | Latest 25 IDs, states, costs and available study metrics. World model studies also show their progress and finding |
+| `list_tasks` | Both roles | Latest 25 IDs, states, costs and available study metrics. World model studies and campaigns also show their progress and finding |
 | `task_status` | Both roles | One task by `task_id`, with the same fields. CLI uses `--task-id` |
-| `run_study` | Explicit engineer grant | One offline study, no tool arguments |
+| `run_study` | Explicit engineer grant | One study or campaign, no tool arguments |
 
-Both roles start read-only. To preauthorize **one** fixed offline study, generate an engineer configuration with a unique grant label. Choose `grid`, `reach` or `world_study`. The following example prints configuration only.
+Both roles start read-only. To preauthorize **one** fixed offline study, generate an engineer configuration with a unique grant label. Choose `grid`, `reach`, `world_study` or `world_campaign`. The following example prints configuration only.
 
 ```powershell
 .\kinemetis.cmd mcp config --role engineer --allow-study grid --grant-id lab-grid-001
 ```
 
-A world model study needs its recordings, and real recordings also need the GPU limit and its approval. It takes the same options as above, except the seeds. The assistant cannot change any of them.
+A world model study needs its recordings, and real recordings also need the GPU limit and its approval. It takes the same options as above, except the seeds. So does a campaign. The assistant cannot change any of them.
 
 ```powershell
 .\kinemetis.cmd mcp config --role engineer --allow-study world_study --data practice --grant-id lab-world-001
 ```
 
-The host can now invoke `run_study` with an empty object. A grant label is a nonsecret identifier. Authority comes from trusted launch options and local operator access. Grant labels are unique across all protocols within a project. The scheduler consumes the grant before dispatch. Reuse fails even after restart. If a world model study cannot start, for example because another one is open, the grant is not used up. If KineMetis is not running, every tool says so and nothing starts. If a submission is interrupted, inspect task history before issuing another grant.
+The host can now invoke `run_study` with an empty object. A grant label is a nonsecret identifier. Authority comes from trusted launch options and local operator access. Grant labels are unique across all protocols within a project. The scheduler consumes the grant before dispatch. Reuse fails even after restart. If a world model study or campaign cannot start, for example because another one is open, the grant is not used up. If KineMetis is not running, every tool says so and nothing starts. If a submission is interrupted, inspect task history before issuing another grant.
 
 The gateway never exposes budget changes, tool approvals, shell commands, arbitrary files, model configuration, raw reports, paid calls or physical controls. The internal worker and supervisor retain their typed plan, action and review protocol. An MCP host with separate shell access to the operator account could independently use the operator CLI. Only grant those privileges to a trusted operator. Keep credentials out of MCP configuration.
 

@@ -4,6 +4,7 @@ import time
 from . import (
     arm_study,
     benchmarks,
+    campaign,
     compute,
     experiments,
     lifecycle,
@@ -84,7 +85,16 @@ class Engine:
     def recall(self, t, role):
         return memory.recall(self.s, t, role)
 
-    def create(self, o, *, standalone=False, research=None, benchmark=None):
+    def create(
+        self,
+        o,
+        *,
+        standalone=False,
+        research=None,
+        benchmark=None,
+        key=None,
+        by="human",
+    ):
         if any(
             i not in self.s.tasks
             for i in o.dependencies + ([o.parent] if o.parent else [])
@@ -92,7 +102,7 @@ class Engine:
             raise ValueError("Missing task")
         t = dict(
             **clean(o.model_dump()),
-            id=uid(),
+            id=key or uid(),
             state="CREATED",
             created=time.time(),
             standalone=standalone,
@@ -113,7 +123,7 @@ class Engine:
             t.update(benchmark={**benchmark, "session": self.s.session}, state="QUEUED")
         self.s.log(
             None,
-            "human",
+            by,
             "intent",
             "Create task",
             correlation=t["id"],
@@ -121,7 +131,7 @@ class Engine:
         )
         copied = projects.import_project(self.s, t) if o.source else []
         self.s.tasks[t["id"]] = t
-        self.s.log(t, "human", "objective", t["objective"], imported=copied)
+        self.s.log(t, by, "objective", t["objective"], imported=copied)
         return t
 
     def move(self, t, state, agent="system"):
@@ -130,7 +140,8 @@ class Engine:
         self.s.log(t, agent, "transition", state, previous=old)
 
     def control(self, t, cmd, msg=""):
-        return lifecycle.control(self, t, cmd, msg)
+        kind = campaign if campaign.belongs(t) else lifecycle
+        return kind.control(self, t, cmd, msg)
 
     def finish(self, t, summary):
         t["report"] = report.report(self, t, summary)

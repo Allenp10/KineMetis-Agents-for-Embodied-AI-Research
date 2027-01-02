@@ -54,6 +54,28 @@ Each encoder has its own position reader, which turns its features into position
 
 Select **Pause** to free the computer. Training continues later from its last checkpoint. **Cancel** ends the study. **Verify & export ZIP** repeats every check, then packs the finding, the scores, the job files and the code that ran. Trained models stay in the Linux environment.
 
+## World model campaigns
+
+One good result can be luck, and the more you try, the more likely that is. So a study only ever says that a version *looks better*. To find out whether that holds, use a campaign. Open **World Models** and expand **New campaign** under **Campaigns**. Choose the recordings, the number of tries and one to six ideas, which take turns. The form shows every seed and the time it needs. Select **Start campaign**. Nothing can be changed after that.
+
+1. **Search.** Each try is a full study with seeds of its own.
+2. **Repeat.** The best try runs once more, unchanged, with new seeds on recordings that no search may use. If no try looked better, the campaign ends here.
+3. **Test.** If the repeat also looks better, the controller opens the test recordings of that second set, once, and scores the same models on them.
+
+Only if the result holds each time, and the three training runs agree well enough, does the campaign say **Confirmed**. Otherwise it says **Not confirmed** and why. The controller decides this by fixed rules, and no agent takes part. The rules are on the page before you start.
+
+| What happens | What KineMetis does |
+| --- | --- |
+| A try fails or is cancelled | It stays in the list, counts as a try and is not replaced. |
+| Three tries in a row give no result | The campaign pauses. Look at why, then select **Resume**. |
+| The GPU limit leaves no room for another try | The search ends early. Time for the repeat is set aside first. |
+| The repeat ends without a result | Nothing is confirmed. There is no second repeat. |
+| You pause, resume or cancel the campaign | The study that is running does the same. |
+
+To check a finished study that looks better, select **Repeat it on new recordings** below its result. Each study can be repeated once. A copy with the same settings and seeds gives the same models, so it gets no repeat of its own. Forecasts from the repeat and the test recordings stay hidden, so that no later idea can be tuned to them. The exported ZIP does hold their scores and the true positions of the arm and the bowl, because others need those to check the result. Do not use it to choose new ideas.
+
+For now campaigns only run on practice recordings. LIBERO recordings need a second prepared task first.
+
 ## Permissions and incidents
 
 Sign in as `operator` with the generated password in `DATA_DIR/.operator-token` (default `.data/.operator-token`). See [Security](../SECURITY.md) for access, recovery and upgrade instructions.

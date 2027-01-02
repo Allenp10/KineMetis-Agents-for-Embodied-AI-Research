@@ -111,6 +111,9 @@ const assert = require("node:assert/strict");
       await p.getByText("New study", { exact: true }).click();
       const begin = p.getByRole("button", { name: "Start study", exact: true });
       // GPU time needs an explicit yes, and changing the limit takes it back.
+      await p.getByText(/of GPU time, cooling included/).waitFor({
+        timeout: 5000,
+      });
       assert.ok(await begin.isDisabled());
       await p.getByLabel(/^Allow up to/).check();
       assert.ok(await begin.isEnabled());
@@ -141,7 +144,10 @@ const assert = require("node:assert/strict");
         .selectOption("practice");
       await p.getByText(/doesn't use the GPU/).waitFor({ timeout: 3000 });
       await begin.click();
-      await p.getByText("Improvement confirmed").waitFor({ timeout: 60000 });
+      await p
+        .getByText("Looks better", { exact: true })
+        .waitFor({ timeout: 60000 });
+      await p.getByText(/so it is not confirmed\.$/).waitFor({ timeout: 3000 });
       await p.getByText("What the agents said").click();
       await p.getByText(/^Which result would show/).waitFor({ timeout: 3000 });
       await p.getByText("Jobs and time").click();
@@ -168,7 +174,7 @@ const assert = require("node:assert/strict");
         .waitFor({ timeout: 3000 });
       await begin.click();
       await p
-        .getByText("Better with Encoder A (sharp)", { exact: true })
+        .getByText("Looks better with Encoder A (sharp)", { exact: true })
         .waitFor({ timeout: 60000 });
       await p
         .getByRole("button", { name: "Show its forecasts", exact: true })
@@ -188,6 +194,88 @@ const assert = require("node:assert/strict");
       await p
         .getByText("Claim accepted, with limits")
         .waitFor({ timeout: 10000 });
+      // A campaign counts every try, and a lucky one does not survive its repeat.
+      const part = p.locator("section.world-campaigns");
+      const row = (name) => part.locator("tr", { hasText: name });
+      const choice = (name) => part.getByLabel(name, { exact: true });
+      await part.getByText("New campaign", { exact: true }).click();
+      await part.getByText(/can't be chosen yet/).waitFor({ timeout: 3000 });
+      await choice("Recordings").selectOption("practice_random");
+      await choice("Number of tries").fill("2");
+      await part.getByText("More settings", { exact: true }).click();
+      await choice("First seed").fill("10");
+      await part
+        .getByText(/2 tries with seeds 10 to 15/)
+        .waitFor({ timeout: 3000 });
+      await part.getByRole("button", { name: "Add another idea" }).click();
+      const begun = part.getByRole("button", { name: "Start campaign" });
+      await part
+        .getByText(/^Choose what the new version/)
+        .waitFor({ timeout: 3000 });
+      assert.ok(await begun.isDisabled());
+      await choice("New version").fill("5");
+      await part
+        .getByText(/Does any of 2 ideas help/)
+        .waitFor({ timeout: 3000 });
+      await p.screenshot({ path: ".test-world-form.png", fullPage: true });
+      await begun.click();
+      await part.getByText("Try 1 of 2", { exact: true }).waitFor({
+        timeout: 10000,
+      });
+      // Only one study or campaign can be open.
+      assert.equal(await p.getByText("New study", { exact: true }).count(), 0);
+      await part
+        .getByText("Not confirmed", { exact: true })
+        .waitFor({ timeout: 90000 });
+      await part
+        .getByText(/^Not confirmed\. In try 2 of 2, the model/)
+        .waitFor({ timeout: 3000 });
+      assert.match(await row("Try 1:").innerText(), /Not better/);
+      assert.match(
+        await row("Try 2:").innerText(),
+        /25\.0 mm[\s\S]*Looks better/,
+      );
+      assert.match(
+        await row("Repeat of try 2").innerText(),
+        /Does not hold[\s\S]*Hidden/,
+      );
+      assert.equal(await row("Test recordings").count(), 0);
+      await part
+        .getByRole("button", { name: "Show the forecasts of try 2" })
+        .click();
+      await p
+        .getByText(/^Showing the forecasts of the study from \d/)
+        .waitFor({ timeout: 10000 });
+      await button("Back to the saved result");
+      await p.screenshot({ path: ".test-world-luck.png", fullPage: true });
+      // A single finished study can be repeated once. This one holds, so the test set opens.
+      const studies = p.locator("section", {
+        has: p.getByRole("heading", { name: "Studies", exact: true }),
+      });
+      await studies.getByText("New study", { exact: true }).click();
+      await studies
+        .getByLabel("Recordings", { exact: true })
+        .selectOption("practice");
+      await begin.click();
+      await studies
+        .getByText("Looks better", { exact: true })
+        .waitFor({ timeout: 60000 });
+      await studies.getByText("Repeat it on new recordings").click();
+      await button("Repeat once");
+      await part
+        .getByText("Confirmed", { exact: true })
+        .waitFor({ timeout: 90000 });
+      assert.match(await row("Repeat of try 1").innerText(), /Holds/);
+      assert.match(
+        await row("Test recordings").innerText(),
+        /Holds[\s\S]*Hidden/,
+      );
+      await studies
+        .getByText(/^A campaign has since repeated this study\. The result was/)
+        .waitFor({ timeout: 3000 });
+      const evidence = p.waitForEvent("download", { timeout: 15000 });
+      await part.getByRole("button", { name: "Verify & export ZIP" }).click();
+      assert.match((await evidence).suggestedFilename(), /^research-\w+\.zip$/);
       await p.screenshot({ path: ".test-world.png", fullPage: true });
       await p.setViewportSize({ width: 390, height: 844 });
       assert.equal(

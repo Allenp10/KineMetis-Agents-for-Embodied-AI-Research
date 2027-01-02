@@ -3,6 +3,10 @@
     practice         an arm follows its actions and carries the bowl, so actions should help
     practice_random  the same motion, but the saved actions are unrelated random numbers
 
+Each kind has a second set, for repeating the best try of a campaign. It is made in the same way
+from other random numbers. The test recordings of a set are not written with it. `unseal` writes
+them. For the sets that studies use, only the job of that name calls it.
+
 There are two made-up encoders. "sharp" shows where things are. "blurred" shows it with a large
 error in every frame, so a model that uses it should predict worse. So three comparisons have a
 known answer, and one of them is no improvement. Nothing here says anything about a real robot.
@@ -15,7 +19,7 @@ from pathlib import Path
 import numpy as np
 
 from worldmodel.data import split_demos, split_digest
-from worldmodel.datasets import ENCODERS
+from worldmodel.datasets import DATASETS, ENCODERS
 from worldmodel.export import project
 from worldmodel.prepare import finish, sha256
 
@@ -107,8 +111,94 @@ def images(arm, bowl):
     return frames
 
 
-def write(root, kind):
-    """Write the dataset unless this version exists. One kind always gives the same numbers."""
+def store(path, tokens):
+    def save(part):
+        with open(part, "wb") as out:
+            np.save(out, tokens)
+
+    finish(path, save)
+    return sha256(path)
+
+
+def keep(path, **saved):
+    finish(path, lambda part: np.savez_compressed(part, **saved))
+    return sha256(path)
+
+
+BLURS = {"sharp": 0.0, "blurred": BLUR}
+
+
+def splits():
+    return split_demos([f"demo_{i}" for i in range(RECORDINGS)])
+
+
+class Maker:
+    """Makes single recordings. Each depends only on the kind of set and on its own number."""
+
+    def __init__(self, root, kind, streams=None):
+        self.root = Path(root)
+        self.random = kind.startswith("practice_random")
+        # The two sets of a kind share no random number.
+        self.streams = streams or (
+            (2029, 2030) if DATASETS[kind].kept else (2027, 2028)
+        )
+        self.texture = np.random.default_rng(99).normal(0, 0.3, (256, WIDTH - 8))
+
+    def recording(self, name):
+        """Write one recording. Returns its hashes and the numbers to draw its pictures with."""
+        number = int(name[5:])
+        rng = np.random.default_rng([self.streams[0], number])
+        actions, arm, bowl = motion(rng)
+        tokens = features(arm, bowl, self.texture, rng)
+        if self.random:
+            actions = rng.uniform(-1, 1, actions.shape)
+            actions[:, 6] = np.sign(actions[:, 6])
+        frames = keep(
+            self.root / "frames" / f"{name}.npz",
+            frames=images(arm, bowl),
+            actions=actions,
+            arm=arm,
+            bowl=bowl,
+        )
+        # Separate draws, so the first encoder's numbers never depend on the second.
+        other = np.random.default_rng([self.streams[1], number])
+        made = {}
+        for encoder, blur in BLURS.items():
+            mine = features(arm, bowl, self.texture, other, blur) if blur else tokens
+            file = self.root / ENCODERS[encoder].folder / f"{name}.npy"
+            made[encoder] = store(file, mine)
+        return frames, made, other
+
+    def pictures(self, name, rng):
+        arm, bowl = scattered(rng)
+        base, made = self.root / "extra", {}
+        frames = keep(
+            base / "frames" / f"{name}.npz",
+            frames=images(arm, bowl),
+            arm=arm,
+            bowl=bowl,
+        )
+        for encoder, blur in BLURS.items():
+            cells = features(arm, bowl, self.texture, rng, blur).astype(np.float32)
+            cells = cells.reshape(PICTURES, 8, 2, 8, 2, WIDTH).mean((2, 4))
+            cells = cells.reshape(PICTURES, 64, WIDTH).astype(np.float16)
+            file = base / ENCODERS[encoder].folder / f"{name}.npy"
+            made[encoder] = store(file, cells)
+        return frames, made
+
+
+def unseal(root, kind, streams=None):
+    """Write the test recordings of a set into root. Returns them as `data.listing` does."""
+    maker, made = Maker(root, kind, streams), {}
+    for name in splits()["test"]:
+        frames, found, _ = maker.recording(name)
+        made[name] = {"split": "test", "steps": STEPS, "frames": frames}
+        made[name]["features"] = found
+    return made
+
+
+def write(root, kind, streams=None):
+    """Write a set unless this version exists. One kind always gives the same numbers."""
     root = Path(root)
     made = root / "manifest.json"
     version = sha256(__file__)
@@ -116,71 +206,29 @@ def write(root, kind):
         return
     # Nothing may be read from a half-replaced dataset.
     made.unlink(missing_ok=True)
-    encoders = {"sharp": 0.0, "blurred": BLUR}
-    folders = {k: ENCODERS[k].folder for k in encoders}
+    folders = {k: ENCODERS[k].folder for k in BLURS}
     for folder in ("frames", *folders.values()):
         (root / folder).mkdir(parents=True, exist_ok=True)
         (root / "extra" / folder).mkdir(parents=True, exist_ok=True)
-    splits = split_demos([f"demo_{i}" for i in range(RECORDINGS)])
-    texture = np.random.default_rng(99).normal(0, 0.3, (256, WIDTH - 8))
+    maker, parts = Maker(root, kind, streams), splits()
     records, pictures = {}, {}
-    hashes = {k: {"demos": {}, "extra": {}} for k in encoders}
-
-    def store(path, tokens):
-        def save(part):
-            with open(part, "wb") as out:
-                np.save(out, tokens)
-
-        finish(path, save)
-        return sha256(path)
-
-    def keep(path, **saved):
-        finish(path, lambda part: np.savez_compressed(part, **saved))
-        return sha256(path)
-
+    hashes = {k: {"demos": {}, "extra": {}} for k in BLURS}
     for split in ("train", "validation"):
-        for name in splits[split]:
-            number = int(name[5:])
-            rng = np.random.default_rng([2027, number])
-            actions, arm, bowl = motion(rng)
-            tokens = features(arm, bowl, texture, rng)
-            if kind == "practice_random":
-                actions = rng.uniform(-1, 1, actions.shape)
-                actions[:, 6] = np.sign(actions[:, 6])
-            records[name] = {"split": split, "steps": STEPS}
-            records[name]["frames_sha256"] = keep(
-                root / "frames" / f"{name}.npz",
-                frames=images(arm, bowl),
-                actions=actions,
-                arm=arm,
-                bowl=bowl,
-            )
-            # Separate draws, so the first encoder's numbers never depend on the second.
-            other = np.random.default_rng([2028, number])
-            for encoder, blur in encoders.items():
-                made_up = features(arm, bowl, texture, other, blur) if blur else tokens
-                file = root / folders[encoder] / f"{name}.npy"
-                hashes[encoder]["demos"][name] = store(file, made_up)
+        for name in parts[split]:
+            frames, found, rng = maker.recording(name)
+            records[name] = {"split": split, "steps": STEPS, "frames_sha256": frames}
+            for encoder, sha in found.items():
+                hashes[encoder]["demos"][name] = sha
             if split != "train":
                 continue
-            arm, bowl = scattered(other)
-            pictures[name] = keep(
-                root / "extra" / "frames" / f"{name}.npz",
-                frames=images(arm, bowl),
-                arm=arm,
-                bowl=bowl,
-            )
-            for encoder, blur in encoders.items():
-                cells = features(arm, bowl, texture, other, blur).astype(np.float32)
-                cells = cells.reshape(PICTURES, 8, 2, 8, 2, WIDTH).mean((2, 4))
-                cells = cells.reshape(PICTURES, 64, WIDTH).astype(np.float16)
-                file = root / "extra" / folders[encoder] / f"{name}.npy"
-                hashes[encoder]["extra"][name] = store(file, cells)
+            pictures[name], found = maker.pictures(name, rng)
+            for encoder, sha in found.items():
+                hashes[encoder]["extra"][name] = sha
     (root / "camera.json").write_text(json.dumps(CAMERA))
     manifest = {
         "generator": version,
         "demonstrations_sha256": "0" * 64,
-        "split_digest": split_digest(splits),
+        "split_digest": split_digest(parts),
         "demos": records,
     }
     text = json.dumps(manifest)

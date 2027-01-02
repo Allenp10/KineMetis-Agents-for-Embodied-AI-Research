@@ -75,11 +75,15 @@ def write(
     versions=None,
     first=2,
     old=False,
+    split="validation",
+    pictures=True,
 ):
     """Each forecast drifts from the truth by its rate per step, so errors are known exactly.
 
-    `old` writes the format of the first studies, which only compared actions.
+    `old` writes the format of the first studies, which only compared actions. Kept and test
+    recordings have no pictures and no edited actions.
     """
+    kinds = ACTIONS if pictures else ACTIONS[:2]
     versions = versions or {
         "candidate": PLAIN,
         "baseline": PLAIN | {"actions": "shuffled"},
@@ -101,7 +105,7 @@ def write(
         values = []
         for model in MODELS:
             for seed in SEEDS:
-                for action in ACTIONS:
+                for action in kinds:
                     for now in range(first, first + starts):
                         for step in range(1, horizon + 1):
                             if now + step >= length:
@@ -121,6 +125,8 @@ def write(
             "paths": (f"{name}-paths.bin", struct.pack(f"<{len(values)}h", *values)),
             "maps": (f"{name}-maps.bin", maps),
         }
+        if not pictures:
+            files = {"paths": files["paths"]}
         listed = {}
         for key, (file, raw) in files.items():
             (folder / file).write_bytes(raw)
@@ -176,20 +182,20 @@ def write(
         "encoders": {
             v["encoder"]: ENCODERS[v["encoder"]].name for v in versions.values()
         },
-        "split": "validation",
+        "split": split,
         "rate_hz": 20,
         "horizon": horizon,
         "columns": COLUMNS,
         "compare": compare,
         "main": horizons[-1],
-        "seen_maps": 2,
+        "seen_maps": 2 if pictures else 0,
         "models": [
             {"id": m}
             | dict(zip(("label", "words"), describe(compare, versions[m]), strict=True))
             | versions[m]
             for m in MODELS
         ],
-        "actions": [{"id": a, "label": a.capitalize()} for a in ACTIONS],
+        "actions": [{"id": a, "label": a.capitalize()} for a in kinds],
         "seeds": list(seeds),
         "camera": {
             "position": [0.05, -0.3, 0.4],

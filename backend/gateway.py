@@ -8,20 +8,23 @@ from fastapi import HTTPException
 from pydantic import Field, model_validator
 
 from . import arm_study, research, world_review, world_study
+from . import campaign as campaigns
 from .messages import Strict
 
 
 class Grant(Strict):
     grant_id: str = Field(pattern=r"^[a-zA-Z0-9_-]{8,64}$")
-    protocol: Literal["reach", "grid", "world_study"]
-    # The operator fixes everything about a world model study. The agent cannot send any of it.
+    protocol: Literal["reach", "grid", "world_study", "world_campaign"]
+    # The operator fixes everything about these two. The agent cannot send any of it.
     study: world_study.Request | None = None
+    campaign: campaigns.Request | None = None
 
     @model_validator(mode="after")
     def complete(self):
-        if (self.protocol == "world_study") != bool(self.study):
+        needed = {"world_study": self.study, "world_campaign": self.campaign}
+        if any((self.protocol == k) != bool(v) for k, v in needed.items()):
             raise ValueError(
-                "World model studies need options, and nothing else has any"
+                "World model studies and campaigns need their own options, and nothing else has any"
             )
         if self.study:
             self.study.settings()
@@ -37,6 +40,8 @@ def summary(t):
     )
     if row["protocol"] == world_study.STUDY:
         row["study"] = progress(t)
+    if row["protocol"] == campaigns.STUDY:
+        row["campaign"] = campaigns.progress(t)
     if t["state"] == "COMPLETED":
         if row["protocol"] == "reach_study":
             row["result"] = {
@@ -47,6 +52,8 @@ def summary(t):
                 {k: h[k] for k in ("stage", "delta", "interval", "passed", "n")}
                 for h in b["history"][3:]
             ]
+        elif row["protocol"] == campaigns.STUDY:
+            row["finding"] = t["research"]["finding"]
         elif t.get("research", {}).get("verified"):
             row["negotiation"] = t["research"].get("negotiation", {}).get("status")
             v = t["research"]["verified"]
@@ -60,7 +67,7 @@ def summary(t):
                 row["result"] |= {
                     k: v[k] for k in ("outcome", "horizon", "synthetic") if k in v
                 }
-                row["finding"] = world_review.finding(v)
+                row["finding"] = world_review.finding(v, world_review.role(t))
     return row
 
 
@@ -92,12 +99,14 @@ def progress(t):
 
 
 def submit(e, spec):
-    if spec.protocol == "world_study":
-        try:
+    try:
+        if spec.protocol == "world_study":
             world_study.allowed(e, spec.study)
-        except ValueError as problem:
-            # Nothing started, so the grant stays usable.
-            raise HTTPException(409, str(problem)) from None
+        elif spec.protocol == "world_campaign":
+            campaigns.allowed(e, spec.campaign)
+    except ValueError as problem:
+        # Nothing started, so the grant stays usable.
+        raise HTTPException(409, str(problem)) from None
     # Consume the operator's one-use grant before dispatch, including on crash.
     try:
         with e.s.db:
@@ -121,6 +130,8 @@ def submit(e, spec):
         t = arm_study.enqueue(e, arm_study.Request())
     elif spec.protocol == "world_study":
         t = world_study.create(e, spec.study)
+    elif spec.protocol == "world_campaign":
+        t = campaigns.create(e, spec.campaign)
     else:
         t = research.create(e, research.Round())
     e.s.db.execute(

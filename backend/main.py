@@ -21,6 +21,7 @@ from . import (
     accounting,
     arm_study,
     benchmarks,
+    campaign,
     catalog,
     evidence,
     experiments,
@@ -460,6 +461,24 @@ def create_app(root=None, delay=0.35):
         except ValueError as problem:
             raise HTTPException(409, str(problem)) from None
 
+    @app.get("/api/world-model/campaigns")
+    async def world_campaign_rules():
+        return {"rules": campaign.RULES}
+
+    @app.post("/api/world-model/campaigns/preview")
+    async def preview_world_campaign(spec: campaign.Request):
+        try:
+            return campaign.preview(e, spec)
+        except ValueError as problem:
+            raise HTTPException(409, str(problem)) from None
+
+    @app.post("/api/world-model/campaigns")
+    async def start_world_campaign(spec: campaign.Request):
+        try:
+            return campaign.create(e, spec)
+        except ValueError as problem:
+            raise HTTPException(409, str(problem)) from None
+
     @app.get("/api/world-model/files/{name}")
     async def world_model_file(name: str, study: str | None = None):
         place = forecasts(study)
@@ -537,8 +556,10 @@ def create_app(root=None, delay=0.35):
         t = task(key)
         root = s.folder(t)
         if not name:
-            return tools.files(root)
-        p = tools.existing_file(root, name)
+            return [n for n in tools.files(root) if not world_study.hidden(t, n)]
+        p = None
+        if not world_study.hidden(t, name):
+            p = tools.existing_file(root, name)
         if p is None:
             raise HTTPException(404)
         if p.suffix.lower() in (

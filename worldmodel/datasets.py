@@ -2,7 +2,10 @@
 
 A study names one entry of DATASETS and picks values inside the limits. Nobody can choose
 anything else about the data, the network or the scoring. That includes the agents.
-`practice` and `practice_random` are made up, run without a GPU and only test the machinery.
+
+A set marked `kept` belongs to no search. Only a campaign may use it, to repeat its best try, and
+only the controller decides that. The practice sets are made up, run without a GPU and only test
+the machinery.
 """
 
 from dataclasses import dataclass
@@ -60,6 +63,8 @@ class Dataset:
     benchmark: str
     encoders: tuple[str, ...]  # the first one is used unless another is chosen
     training: int  # recordings
+    repeat: str = ""  # the kept set on which a campaign repeats its best try
+    kept: bool = False
     synthetic: bool = False
     device: str = "cuda"
     rate_hz: int = 20
@@ -115,11 +120,25 @@ DATASETS = {
     "practice": Dataset(
         "Practice, actions matter",
         "Made-up motion that follows the actions",
+        repeat="practice_kept",
         **PRACTICE,
     ),
     "practice_random": Dataset(
         "Practice, actions are random",
         "Made-up motion with unrelated random actions",
+        repeat="practice_random_kept",
+        **PRACTICE,
+    ),
+    "practice_kept": Dataset(
+        "Practice, actions matter, second set",
+        "Made-up motion that follows the actions",
+        kept=True,
+        **PRACTICE,
+    ),
+    "practice_random_kept": Dataset(
+        "Practice, actions are random, second set",
+        "Made-up motion with unrelated random actions",
+        kept=True,
         **PRACTICE,
     ),
 }

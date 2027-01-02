@@ -24,6 +24,7 @@ import numpy as np
 import torch
 from torch import nn
 
+from worldmodel.data import scored
 from worldmodel.datasets import ENCODERS, Scale
 from worldmodel.encoders import pool
 from worldmodel.prepare import Changed, Diverged, checked, cool, finish, sha256
@@ -121,10 +122,6 @@ def batch_rows(pool_rows, seed, step, size=32):
     return pool_rows[pick[0]], pool_rows[pick[1]]
 
 
-def held(listing):
-    return [n for n, r in listing["demos"].items() if r["split"] == "validation"]
-
-
 def chosen(listing, count, seed):
     """Training recordings for one model. A smaller count always picks from a larger one."""
     names = [n for n, r in listing["demos"].items() if r["split"] == "train"]
@@ -144,8 +141,8 @@ class Data:
         tokens, actions, places = [], [], []
         for name in names:
             record = listing["demos"][name]
-            if record["split"] not in ("train", "validation"):
-                raise ValueError("Only training and validation recordings may be used.")
+            if record["split"] not in ("train", listing["scored"]):
+                raise ValueError("Only training and scored recordings may be used.")
             file = root / ENCODERS[encoder].folder / f"{name}.npy"
             features = np.load(checked(file, record["features"][encoder]))
             tokens.append(pool(torch.from_numpy(features).float(), 8).half())
@@ -180,18 +177,18 @@ class Data:
 
 
 class Lessons(Data):
-    """What one model is trained on: some training recordings, then the validation ones."""
+    """What one model is trained on: some training recordings, then the scored ones."""
 
     def __init__(self, root, listing, version, seed, device="cuda"):
         known = chosen(listing, version["recordings"], seed)
         super().__init__(
-            root, listing, version["encoder"], known + held(listing), device
+            root, listing, version["encoder"], known + scored(listing), device
         )
         self.known = len(known)
         self.scale(self.measure(self.known))
 
     def windows(self, first):
-        """Training rows, and validation rows that are only used for the log."""
+        """Training rows, and rows of the scored recordings that are only used for the log."""
         mine, others = self.lengths[: self.known], self.lengths[self.known :]
         return starts(mine, ROLLOUT, first), starts(others, ROLLOUT, first) + sum(mine)
 
@@ -418,20 +415,20 @@ def unchanged(data, rows, horizon):
 
 
 def restore(root, listing, folder, arm, seed, version, scale, device):
-    """A finished model with its validation data, position reader and log."""
+    """A finished model with the recordings it is scored on, its position reader and its log."""
     file = folder / f"{arm}-{seed}.pt"
     state = torch.load(file, map_location=device, weights_only=True)
-    data = Data(root, listing, version["encoder"], held(listing), device)
+    data = Data(root, listing, version["encoder"], scored(listing), device)
     data.scale(state["scaling"])
     readers = load(folder / f"reader-{version['encoder']}.pt")
     read = Positions(readers, state["scaling"], data.device)
     model = network(data.tokens.shape[-1], version["history"], scale, data.device)
     model.load_state_dict(state["model"])
-    return model.eval(), data, read, readers["validation"].numpy(), state["log"]
+    return model.eval(), data, read, readers["seen"].numpy(), state["log"]
 
 
 def forecast(root, listing, folder, seed, versions, first, scale, device, tell):
-    """Run both versions on the same validation windows. Returns the two files it writes."""
+    """Run both versions on the same scored windows. Returns the two files it writes."""
     saved, report = {}, {"seed": seed, "checkpoints_sha256": {}, "log": {}}
     report["feature_error"] = {str(h): {} for h in HORIZONS}
     for arm, version in versions.items():

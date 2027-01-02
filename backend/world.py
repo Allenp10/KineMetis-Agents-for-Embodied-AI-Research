@@ -3,6 +3,9 @@
 A result compares two versions that differ in one setting: a candidate and a baseline. Files of
 format 1 come from the first studies, which only compared real with shuffled actions. They are
 brought into today's form when they are read. Nothing on disk changes, so their hashes stay.
+
+Forecasts on kept or test recordings have no pictures. The controller reads them to check the
+scores, and the page never shows them.
 """
 
 import hashlib
@@ -11,7 +14,7 @@ import os
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 ROOT = Path(__file__).resolve().parents[1]
 LIMIT = 64 * 2**20
@@ -67,9 +70,9 @@ class Recording(Strict):
     positions: list[list[int]]
     readers: list[list[list[int]]] = Field(min_length=2, max_length=2)
     gripper: list[int]
-    sheet: File
     paths: File
-    maps: File
+    sheet: File | None = None
+    maps: File | None = None
 
 
 class Part(Strict):
@@ -94,15 +97,14 @@ class Export(Strict):
     task: str
     benchmark: str
     encoders: dict[str, str]
-    # The sealed test split can never be served from here.
-    split: Literal["validation"]
+    split: Literal["validation", "test"]
     rate_hz: int = Field(gt=0)
     horizon: int = Field(gt=0, le=200)
     columns: int = Field(gt=0)
     compare: Literal["actions", "encoder", "history", "updates", "recordings"]
     main: int = Field(gt=0)
-    # Blocks of true-frame colours that each maps file starts with.
-    seen_maps: Literal[1, 2]
+    # Blocks of true-frame colours that each maps file starts with. None if there are no pictures.
+    seen_maps: Literal[0, 1, 2]
     models: list[Model] = Field(min_length=2, max_length=2)
     actions: list[Option]
     seeds: list[int]
@@ -113,6 +115,13 @@ class Export(Strict):
     recomputed: bool
     largest_gap_to_scored_mm: float
     hashes: dict[str, str]
+
+    @model_validator(mode="after")
+    def pictures(self):
+        shown = {bool(f) for r in self.recordings for f in (r.sheet, r.maps)}
+        if shown != {self.seen_maps > 0} or (self.split == "test" and self.seen_maps):
+            raise ValueError("Unexpected pictures")
+        return self
 
 
 OLD = {"real": "candidate", "shuffled": "baseline"}
@@ -181,11 +190,11 @@ def folder():
     )
 
 
-def read(place=None):
+def read(place=None, split="validation"):
     """The saved forecasts and their hash, or None twice if none exist.
 
     Reads the World Models page's folder unless given a study's own. Raises ValueError if the
-    files are damaged.
+    files are damaged, or if they belong to another split than the caller asked for.
     """
     try:
         raw = ((place or folder()) / "manifest.json").read_bytes()
@@ -196,18 +205,22 @@ def read(place=None):
     try:
         made = json.loads(raw)
         made = upgrade(made) if made["format"] == 1 else made
-        return Export.model_validate(made), hashlib.sha256(raw).hexdigest()
+        export = Export.model_validate(made)
     except (ValueError, KeyError, TypeError, AttributeError, IndexError):
         raise ValueError("Saved forecasts are damaged.") from None
+    if export.split != split:
+        raise ValueError("These forecasts are for other recordings.")
+    return export, hashlib.sha256(raw).hexdigest()
 
 
-def file(name, place=None):
+def file(name, place=None, split="validation"):
     """Contents and media type of one listed file, after checking its hash."""
-    export, _ = read(place)
+    export, _ = read(place, split)
     listed = {
         f.name: f
         for r in (export.recordings if export else [])
         for f in (r.sheet, r.paths, r.maps)
+        if f
     }
     if name not in listed:
         raise KeyError(name)

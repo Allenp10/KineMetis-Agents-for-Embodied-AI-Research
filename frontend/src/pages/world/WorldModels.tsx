@@ -32,6 +32,8 @@ import {
   useForecasts,
 } from "./data";
 import { AgentReview, covers, useReviews } from "./AgentReview";
+import { Campaigns } from "./Campaigns";
+import { useSetup } from "./ideas";
 import { Studies, useStudies } from "./Studies";
 import { Key, Series, StepChart } from "./StepChart";
 import { PatchMap, Path, Viewer } from "./Viewer";
@@ -783,9 +785,11 @@ function Forecasts({ study, back }: { study: string; back: () => void }) {
 
 export function WorldModels() {
   const [study, show] = useState("");
+  const setup = useSetup();
   return (
     <div className="world-page">
-      <Studies shown={study} show={show} />
+      <Studies setup={setup} shown={study} show={show} />
+      <Campaigns setup={setup} shown={study} show={show} />
       <Forecasts study={study} back={() => show("")} />
     </div>
   );

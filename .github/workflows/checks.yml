@@ -61,11 +61,11 @@ jobs:
   world-models:
     if: github.event.repository.private == false || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        case: [tests, broken, random, tampered, encoders, agents]
+        case: [tests, broken, random, tampered, encoders, agents, useless, helps]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -81,7 +81,10 @@ jobs:
           $pip --index-url https://download.pytorch.org/whl/cpu torch==2.15.0
           $pip -r worldmodel/requirements-practice.txt
       - if: matrix.case == 'tests'
-        run: sh worldmodel/run.sh pytest -q -p no:cacheprovider --noconftest tests/test_worldmodel.py
+        run: |
+          sh worldmodel/run.sh pytest -q -p no:cacheprovider --noconftest tests/test_worldmodel.py
+          # A short run of the measurement in the plan. It shows that the script works, no more.
+          sh worldmodel/run.sh scripts.false_wins --searched 1 --kept 3 --tries 2 --repeats 1 --campaigns 50 --workers 4
       - if: matrix.case != 'tests'
         run: |
           python -m pip install --only-binary=:all: -r requirements.txt

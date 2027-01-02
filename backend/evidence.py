@@ -8,6 +8,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 from . import (
     arm_study,
     benchmarks,
+    campaign,
     negotiation,
     tools,
     verification,
@@ -20,7 +21,7 @@ def bundle(e, t):
     r = t.get("research")
     if not r or t["state"] != "COMPLETED" or r.get("phase") != "Complete":
         raise ValueError("No completed study")
-    for kind in (world_review, world_study):
+    for kind in (world_review, world_study, campaign):
         if r.get("study") == kind.STUDY:
             return archive_bytes(kind.bundle_files(e, t))
     verification.verify_history(e, t)

@@ -1,8 +1,12 @@
 """World model data rules. Needs numpy, and torch for the encoder checks."""
 
+import os
+
 import pytest
 
 np = pytest.importorskip("numpy")
+# PyTorch opens a GPU in every training step, even for a model on the processor.
+os.environ["CUDA_VISIBLE_DEVICES"] = ""
 
 from worldmodel import data  # noqa: E402
 
@@ -541,7 +545,7 @@ def test_scaling_never_uses_recordings_outside_the_training_set(practice):
     root, listing, _ = practice
     few = dynamics.Lessons(root, listing, version(recordings=4), 1, "cpu")
     assert few.names[:4] == dynamics.chosen(listing, 4, 1)
-    assert few.names[4:] == dynamics.held(listing)
+    assert few.names[4:] == data.scored(listing)
     own = few.tokens[: sum(few.lengths[:4])].float()
     assert own.mean((0, 1)).abs().max() < 0.01
     assert torch.allclose(own.std((0, 1)), torch.ones(own.shape[-1]), atol=0.01)
@@ -567,7 +571,7 @@ def test_positions_do_not_depend_on_how_a_model_scaled_its_features(
     assert not other.same
     row, mine = (sum(d.lengths[:-1]) for d in (few, lessons))
     first = usual(lessons.tokens[mine : mine + 20])
-    assert np.array_equal(first, state["validation"][-lessons.lengths[-1] :][:20])
+    assert np.array_equal(first, state["seen"][-lessons.lengths[-1] :][:20])
     second = other(few.tokens[row : row + 20])
     assert np.abs(first - second).max() < 0.002
     assert first.shape == (20, 6) and first.dtype == np.float64
@@ -603,6 +607,33 @@ def test_practice_data_is_repeatable_and_never_writes_the_test_split(
         with np.load(root / "frames" / f"{name}.npz") as saved:
             steps = np.linalg.norm(np.diff(saved["bowl"], axis=0), axis=1)
         assert ((steps < 1e-12) | (steps > 0.008)).all() and (steps > 0).any()
+
+
+def test_the_second_practice_set_shares_nothing_with_the_first(practice, tmp_path):
+    import json
+
+    from worldmodel import datasets, synthetic
+
+    about = datasets.DATASETS
+    assert about["practice"].repeat == "practice_kept" and not about["practice"].kept
+    kept = {name for name, d in about.items() if d.kept}
+    assert kept == {d.repeat for d in about.values() if d.repeat}
+    synthetic.write(tmp_path, "practice_kept")
+    first, second = (
+        {
+            sha
+            for name in ("manifest.json", "features.json", "features-blurred.json")
+            for sha in json.dumps(json.loads((root / name).read_text())).split('"')
+            if len(sha) == 64 and sha != "0" * 64
+        }
+        for root in (practice[0], tmp_path)
+    )
+    # The split names and the code are the same, and no recording is.
+    shared = {
+        json.loads((tmp_path / "manifest.json").read_text())[k]
+        for k in ("generator", "split_digest")
+    }
+    assert len(first) > 80 and first & second == shared
 
 
 def test_practice_actions_explain_the_motion_only_when_they_should(practice, tmp_path):
@@ -653,16 +684,14 @@ def quiet(*_, **__):
     pass
 
 
-@pytest.fixture(scope="module", params=COMPARISONS)
-def finished(request, practice, tmp_path_factory):
-    """One finished three-seed result on practice data. It is checked, not judged."""
+def study(practice, comparison, folder):
+    """Write one finished three-seed result on practice data. It is checked, not judged."""
     import json
 
     from worldmodel import dynamics, reader, seeds
 
     root, listing, scale = practice
-    versions, first, main = COMPARISONS[request.param]
-    folder = tmp_path_factory.mktemp(request.param)
+    versions, first, main = comparison
     (folder / "data.json").write_text(json.dumps(listing))
     for encoder in {v["encoder"] for v in versions.values()}:
         everything = dynamics.Lessons(root, listing, version(encoder=encoder), 0, "cpu")
@@ -678,6 +707,12 @@ def finished(request, practice, tmp_path_factory):
             root, listing, folder, seed, versions, first, scale, "cpu", quiet
         )
     seeds.combine_runs(folder, [0, 1, 2], main)
+
+
+@pytest.fixture(scope="module", params=COMPARISONS)
+def finished(request, practice, tmp_path_factory):
+    folder = tmp_path_factory.mktemp(request.param)
+    study(practice, COMPARISONS[request.param], folder)
     return request.param, folder
 
 
@@ -820,6 +855,165 @@ def test_wrong_decision_or_interval_is_found(practice, finished, tmp_path):
 
     assert [w[0] for w in check(flip)] == ["decision"]
     assert [w[:3] for w in check(narrow)] == [[5, "arm", "interval"]]
+
+
+@pytest.fixture(scope="module")
+def opened(practice, tmp_path_factory):
+    """A finished study on a kept set, whose test recordings were opened and scored."""
+    from dataclasses import replace
+    from types import SimpleNamespace
+
+    from worldmodel import datasets, job, synthetic
+
+    base = tmp_path_factory.mktemp("kept")
+    root, folder, here = (base / n for n in ("data", "study", "windows"))
+    for place in (root, folder, here):
+        place.mkdir()
+    synthetic.write(root, "practice_kept")
+    kept = (root, data.listing(root, ["sharp", "blurred"]), practice[2])
+    # Two encoders, so there are two readers. One past frame, because that is quicker.
+    versions = {
+        arm: version(updates=4, encoder=encoder, history=1)
+        for arm, encoder in (("candidate", "blurred"), ("baseline", "sharp"))
+    }
+    first, main = 2, 25
+    study(kept, (versions, first, main), folder)
+    about = replace(datasets.DATASETS["practice_kept"], scale=practice[2])
+    at = SimpleNamespace(about=about, data=root, folder=folder, here=here)
+    order = {"study": "a" * 12, "data": "practice_kept", "seeds": [0, 1, 2]}
+    order |= {"versions": versions, "first": first, "main": main}
+    order |= {"compare": "encoder", "code": job.code_digest(), "inputs": {}}
+    opening = {"campaign": "b" * 12, "task": "a" * 12}
+
+    def run(stage, part="test", **more):
+        given = order | {"stage": stage, "part": part, "opening": None} | more
+        return job.run(given, at)[0]
+
+    made = run("unseal", "", opening=opening)
+    for seed in range(3):
+        made |= run("forecast", seed=seed)
+    made |= run("score") | run("recheck") | run("export")
+    return SimpleNamespace(run=run, at=at, opening=opening, made=made, order=order)
+
+
+def test_only_an_opening_for_this_study_unseals_the_test_recordings(opened, practice):
+    from dataclasses import replace
+    from types import SimpleNamespace
+
+    from worldmodel import job
+
+    for wrong in (
+        None,
+        {},
+        {"campaign": "b" * 12},
+        opened.opening | {"task": "c" * 12},
+        opened.opening | {"campaign": ""},
+    ):
+        with pytest.raises(data.SealedSplit) as refused:
+            opened.run("unseal", "", opening=wrong)
+        assert job.reason(refused.value) == "sealed"
+    # A set that searches may use, and real recordings, stay closed even with an opening.
+    for change in ({"kept": False}, {"synthetic": False}):
+        at = vars(opened.at) | {"about": replace(opened.at.about, **change)}
+        given = opened.order | {
+            "stage": "unseal",
+            "part": "",
+            "opening": opened.opening,
+        }
+        with pytest.raises(data.SealedSplit):
+            job.run(given, SimpleNamespace(**at))
+    # No test recording is written with the prepared ones.
+    sealed = set(data.split_demos([f"demo_{i}" for i in range(34)])["test"])
+    for root in (practice[0], opened.at.data):
+        assert not sealed & {p.stem for p in root.rglob("demo_*")}
+
+
+@pytest.mark.parametrize("device,seen", [("cpu", ""), ("cuda", "0")])
+def test_practice_jobs_cannot_see_the_gpu(monkeypatch, device, seen):
+    from types import SimpleNamespace
+
+    pytest.importorskip("torch")
+    from worldmodel import dynamics, job
+
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "0")
+    monkeypatch.setattr(dynamics, "limit_memory", lambda: None)
+    look = {"reader": lambda *_: ({}, os.environ["CUDA_VISIBLE_DEVICES"])}
+    monkeypatch.setattr(job, "STAGES", look)
+    given = {"stage": "reader", "part": "", "inputs": {}, "code": job.code_digest()}
+    at = SimpleNamespace(about=SimpleNamespace(device=device))
+    assert job.run(given, at)[1] == seen
+
+
+def test_kept_recordings_never_become_pictures(opened):
+    import json
+
+    # The part before the test recordings: the repeat itself, on validation recordings.
+    opened.run("recheck", "")
+    opened.run("export", "")
+    page = opened.at.here / "forecasts"
+    made = json.loads((page / "manifest.json").read_text())
+    assert made["split"] == "validation" and made["seen_maps"] == 0
+    assert [a["id"] for a in made["actions"]] == ["recorded", "other"]
+    paths = {r["paths"]["name"] for r in made["recordings"]}
+    assert not any(r.keys() & {"sheet", "maps"} for r in made["recordings"])
+    assert {p.name for p in page.iterdir()} == paths | {"manifest.json"}
+
+
+def test_opened_recordings_are_scored_with_the_same_models_and_rules(opened):
+    import json
+
+    from worldmodel.prepare import sha256
+
+    folder = opened.at.folder
+    names = {f"{arm}-{s}.pt" for arm in ("candidate", "baseline") for s in range(3)}
+    names |= {"data.json", "reader-sharp.pt", "reader-blurred.pt"}
+    assert {f"test/{n}" for n in names} <= set(opened.made)
+    for name in names - {"data.json", "reader-sharp.pt", "reader-blurred.pt"}:
+        assert sha256(opened.made[f"test/{name}"]) == sha256(folder / name)
+    known = json.loads((folder / "test/data.json").read_text())
+    sealed = set(data.split_demos([f"demo_{i}" for i in range(34)])["test"])
+    assert known["scored"] == "test" and set(data.scored(known)) == sealed
+    assert {r["split"] for r in known["demos"].values()} == {"train", "test"}
+    one, two = (
+        json.loads((f / "seeds.json").read_text()) for f in (folder, folder / "test")
+    )
+    assert one["seeds"] == two["seeds"] and one["main"] == two["main"]
+    assert one["horizons"] != two["horizons"]
+    # The controller gets the paths to check the scores. Nobody gets a picture.
+    page = opened.at.here / "test" / "forecasts"
+    made = json.loads((page / "manifest.json").read_text())
+    assert made["split"] == "test" and made["seen_maps"] == 0
+    assert {r["name"] for r in made["recordings"]} == sealed
+    assert [a["id"] for a in made["actions"]] == ["recorded", "other"]
+    assert {p.suffix for p in page.iterdir()} == {".bin", ".json"}
+    assert not list(page.glob("*-maps.bin"))
+    assert made["hashes"]["candidate-1"] == sha256(folder / "candidate-1.pt")
+
+
+@pytest.mark.parametrize("kind", ["model", "reader"])
+def test_other_models_or_readers_cannot_be_scored_on_the_test_recordings(
+    opened, tmp_path, kind
+):
+    import shutil
+
+    import torch
+
+    from worldmodel import verify
+
+    target = tmp_path / "test"
+    shutil.copytree(opened.at.folder / "test", target)
+    known = {"encoders": {"sharp": "", "blurred": ""}}
+    assert verify.check_same(known, target, opened.at.folder) == []
+    if kind == "model":
+        shutil.copy(target / "candidate-1.pt", target / "candidate-0.pt")
+        name = "candidate-0.pt"
+    else:
+        name = "reader-sharp.pt"
+        state = torch.load(target / name, weights_only=True)
+        state["nets"][1]["head.2.bias"][4] += 0.003
+        torch.save(state, target / name)
+    found = verify.check_same(known, target, opened.at.folder)
+    assert found == [[name, "differs"]]
 
 
 def test_intervals_are_compared_by_how_often_they_are_passed():

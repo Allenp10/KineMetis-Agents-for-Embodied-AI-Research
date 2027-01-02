@@ -36,7 +36,8 @@ Packages are those of the LIBERO runner, plus `h5py` 3.16.0.
 - **Position reader.** It turns features into arm and bowl positions, so it limits what any study
   can show. Each encoder gets its own, made in the same way before any model is trained. It learns
   from the training recordings and from extra simulator pictures with known positions.
-- **Test data.** `Demos` refuses to open the test split.
+- **Test data.** `Demos` refuses to open the test split. Only the last step of a campaign may use
+  test recordings, and so far only made-up ones. See [Run a campaign](#run-a-campaign).
 
 ## Run a study
 
@@ -86,7 +87,35 @@ python3.12 -m venv ~/kinemetis-wm/venv
 `python scripts/world_study_check.py` then proves the whole path with a real controller. It kills
 training and the controller halfway, changes a finished model, checks a case where nothing should
 be found, compares a good encoder with a blurred one, and checks that settings chosen by an agent
-are the ones that run.
+are the ones that run. Two more cases run whole campaigns, one with a useless idea and one with an
+idea that helps.
+
+## Run a campaign
+
+Twenty tries at a useless idea often turn up one that looks better. In the measurement below, that
+happened in 39 to 61% of the campaigns. A campaign keeps KineMetis from reporting it as a discovery,
+and confirmed it in 0.1 to 0.25%. It starts from one request on the **World Models** page, the
+[command line or MCP](../docs/MCP_CLI.md#run-a-campaign), and the controller applies the rules in
+`backend/rules.py`. They were [fixed in the plan](../docs/WORLD_MODELS_PLAN.md#step-3-protection-against-lucky-results)
+before any campaign ran.
+
+1. **Search.** A fixed number of full studies, each with its own three seeds. All of them count.
+2. **Repeat.** The best try runs once more, with new seeds, on a second set of recordings.
+3. **Test.** If it still looks better, the controller opens the test recordings of the second set,
+   once, and scores the same models on them.
+
+The second sets are `practice_kept` and `practice_random_kept`. No request can name them. A study
+that uses one needs a line in the controller's permanent record, and so does opening its test
+recordings. The database allows each once per campaign. The page shows no pictures, paths or features
+of a second set, so nobody can tune to it by eye. The LIBERO recordings have no second set yet, and
+opening LIBERO test recordings is not written.
+
+These rules are measured with small models that really train on a useless idea. That takes about 45
+minutes on 12 processor threads and needs no GPU:
+
+```bash
+sh worldmodel/run.sh scripts.false_wins
+```
 
 ## Prepare an encoder
 

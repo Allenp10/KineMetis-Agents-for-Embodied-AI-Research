@@ -9,7 +9,7 @@ from pathlib import Path
 
 import httpx
 
-from . import world_study
+from . import campaign, world_study
 from .gateway import Grant, summary
 from .security import read_operator_token
 from .settings import ROOT
@@ -53,7 +53,9 @@ def parser():
         "run", help="Run a bounded simulation. Defaults to offline GridWorld."
     )
     run.add_argument(
-        "--protocol", choices=["grid", "reach", "world_study"], default="grid"
+        "--protocol",
+        choices=["grid", "reach", "world_study", "world_campaign"],
+        default="grid",
     )
     run.add_argument("--budget-usd", type=float, default=0)
     run.add_argument("--tokens", type=int)
@@ -67,7 +69,7 @@ def parser():
         action="store_true",
         help="Explicitly authorize a positive USD budget",
     )
-    run.add_argument("--seed", type=int)
+    run.add_argument("--seed", type=int, help="The seed, or a campaign's first one")
     run.add_argument(
         "--panel",
         action="store_true",
@@ -107,8 +109,8 @@ def parser():
         )
         sub.add_argument(
             "--allow-study",
-            choices=["grid", "reach", "world_study"],
-            help="Enable a single offline study for the engineer",
+            choices=["grid", "reach", "world_study", "world_campaign"],
+            help="Enable a single study or campaign for the engineer",
         )
         world_options(sub)
         sub.add_argument(
@@ -154,21 +156,45 @@ def world_options(sub):
     )
     sub.add_argument("--recordings", type=int, help="Training recordings, 4 or more")
     sub.add_argument(
-        "--gpu-minutes", type=int, help="GPU limit for a world model study"
+        "--gpu-minutes", type=int, help="GPU limit for a world model study or campaign"
     )
     sub.add_argument(
         "--allow-gpu",
         action="store_true",
         help="Explicitly authorize the GPU limit",
     )
+    sub.add_argument(
+        "--tries",
+        type=int,
+        help="Campaign only. How often to try, 1 to 20, before the best try is repeated",
+    )
+    sub.add_argument(
+        "--confirm",
+        metavar="TASK_ID",
+        help="Campaign only. Repeat this finished study instead of searching",
+    )
 
 
-def world_choice(args):
-    """The given options of a world model study. GPU time needs its limit and its approval."""
+def world_choice(args, protocol):
+    """The given options of a study or campaign. GPU time needs its limit and its approval."""
     if args.allow_gpu != bool(args.gpu_minutes):
         raise ValueError
     given = {k: getattr(args, k) for k in world_study.Request.model_fields if k in args}
-    return {k: v for k, v in given.items() if v is not None and v is not False}
+    given = {k: v for k, v in given.items() if v is not None and v is not False}
+    own = {"tries": args.tries, "study": args.confirm, "seed": vars(args).get("seed")}
+    own = {k: v for k, v in own.items() if v is not None}
+    if protocol == campaign.STUDY:
+        idea = {k: given.pop(k) for k in world_study.Idea.model_fields if k in given}
+        if "seeds" in given or ("data" in given) == ("study" in own):
+            raise ValueError
+        if args.confirm:
+            task_id(args.confirm)
+        return given | own | ({"ideas": [idea]} if idea else {})
+    if args.tries is not None or args.confirm:
+        raise ValueError
+    if given and "data" not in given:
+        raise ValueError
+    return given
 
 
 def limits(tokens, dollars, clear=False):
@@ -199,16 +225,17 @@ async def dispatch(args, request):
             args.allow_study and args.role != "engineer"
         ):
             raise ValueError
-        chosen = world_choice(args)
-        if chosen and not args.data:
+        chosen = world_choice(args, args.allow_study)
+        field = "campaign" if args.allow_study == campaign.STUDY else "study"
+        if chosen and not args.allow_study:
             raise ValueError
-        grant = (
-            Grant(
-                grant_id=args.grant_id, protocol=args.allow_study, study=chosen or None
+        grant = None
+        if args.allow_study:
+            grant = Grant(
+                grant_id=args.grant_id,
+                protocol=args.allow_study,
+                **{field: chosen or None},
             )
-            if args.allow_study
-            else None
-        )
         if action == "config":
             return {
                 "mcpServers": {
@@ -221,19 +248,18 @@ async def dispatch(args, request):
     if args.group == "research":
         if action == "status":
             return await request("GET", "/api/gateway/tasks/" + task_id(args.task_id))
-        if args.protocol == "world_study":
+        chosen = world_choice(args, args.protocol)
+        if args.protocol in (world_study.STUDY, campaign.STUDY):
+            single = args.protocol == world_study.STUDY
             others = ("configured", "allow_paid", "budget_usd", "negotiate", "rates")
-            others += ("panel", "replicate", "tokens", "rollouts", "seed")
-            if not args.data or any(
-                getattr(args, k) is not None
-                and getattr(args, k) is not False
-                and getattr(args, k) != 0
-                for k in others
-            ):
+            others += ("panel", "replicate", "tokens", "rollouts")
+            if any(getattr(args, k) not in (None, False, 0) for k in others):
                 raise ValueError
-            body = world_choice(args)
-            return summary(await request("POST", "/api/world-model/studies", body))
-        if world_choice(args):
+            if single and (not args.data or args.seed is not None):
+                raise ValueError
+            path = "/api/world-model/" + ("studies" if single else "campaigns")
+            return summary(await request("POST", path, chosen))
+        if chosen:
             raise ValueError
         if args.protocol == "reach":
             if (
@@ -368,7 +394,7 @@ def main():
             )
         elif isinstance(error, ValueError):
             print(
-                "Check limits and arguments. Paid rounds require --configured --allow-paid and a positive --budget-usd. World model studies require --data, and GPU time requires --gpu-minutes with --allow-gpu.",
+                "Check limits and arguments. Paid rounds require --configured --allow-paid and a positive --budget-usd. World model studies require --data, campaigns require --data or --confirm, and GPU time requires --gpu-minutes with --allow-gpu.",
                 file=sys.stderr,
             )
         else:

@@ -49,6 +49,8 @@ def listing(root, encoders):
 
     The first job of a study checks the files and keeps this list. Later jobs read only what it
     names, so one hash stands for all of the data. Extra pictures are for the position reader.
+    `scored` is the split that models are judged on. Only the `unseal` job writes another list,
+    for the opened test recordings.
     """
     raw = (root / "manifest.json").read_bytes()
     manifest, mine = json.loads(raw), hashlib.sha256(raw).hexdigest()
@@ -66,6 +68,7 @@ def listing(root, encoders):
     made = {
         "demonstrations_sha256": manifest["demonstrations_sha256"],
         "split_digest": manifest["split_digest"],
+        "scored": "validation",
         "encoders": {},
         "demos": {
             name: {
@@ -93,6 +96,11 @@ def listing(root, encoders):
     return made
 
 
+def scored(listing):
+    """Names of the recordings that models are judged on."""
+    return [n for n, r in listing["demos"].items() if r["split"] == listing["scored"]]
+
+
 class Demos:
     """Read-only access to one LIBERO file. Test demonstrations stay sealed."""
 
@@ -105,12 +113,12 @@ class Demos:
 
     def names(self, split):
         if split == "test":
-            raise SealedSplit("The test split is sealed during M1.")
+            raise SealedSplit("The test split is sealed.")
         return self.splits[split]
 
     def load(self, name):
         if name in self.splits["test"]:
-            raise SealedSplit("The test split is sealed during M1.")
+            raise SealedSplit("The test split is sealed.")
         group = self.data[name]
         return {
             "states": group["states"][()],

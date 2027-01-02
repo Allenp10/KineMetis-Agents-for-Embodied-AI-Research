@@ -29,7 +29,8 @@ A report counts as checked only if code outside the agents' control computed the
 | Train and score | Automatic | Automatic. It resumes from its checkpoint after an interruption. |
 | Recheck | Automatic | Automatic, twice. `verify.py` recomputes every score from the saved forecasts. Then the app recomputes the errors and the decision with its own code, before the debate and again before publishing. |
 | Debate and finding | Automatic, scripted replies by default | Automatic, always with the debate. Scripted replies only. |
-| Choose the next study | Missing. The suggestion is text that nothing reads. | Missing. The suggestion is text that nothing reads. |
+| Tell luck from a discovery | The chosen rate can be tested again on fresh seeds | Campaigns: a fixed number of tries, one repeat on kept recordings, and test recordings that code opens once. Made-up data only so far, because LIBERO has no second prepared task. |
+| Choose the next study | Missing. The suggestion is text that nothing reads. | In a campaign, the controller works through the ideas that a person listed. Nothing comes up with new ones. |
 
 ### Should the orchestration change?
 
@@ -38,7 +39,7 @@ A report counts as checked only if code outside the agents' control computed the
 1. **The engineer proposes and the supervisor challenges, before any GPU time is spent.** Today the supervisor writes the hypothesis and also gives the final approval, so it reviews its own question. The challenge comes only after training. **Done for world models.**
 2. **Agent choices must drive the run.** Today the hypothesis and the engineering plan are saved as text. The runner never reads them. Agents affect a GridWorld round only by choosing which approved rate goes next, or by stopping it. **Done for world models:** the encoder, past frames, training length and amount of data in an agreed plan are the ones that run.
 3. **One study contract.** General tasks, GridWorld rounds, the world-model review, the arm study, benchmarks and the seed queue each have their own path through the controller. A new study type should supply five things: allowed settings, jobs to run, a verifier, an outcome and a report. World models use it first. GridWorld follows once it works. The others stay as they are. **Done for world models**, in `study.py` and `world_study.py`.
-4. **A campaign above the study.** It holds the question, the limits, the list of every attempt and the stop rules. It is controller code, not a third agent.
+4. **A campaign above the study.** It holds the question, the limits, the list of every attempt and the stop rules. It is controller code, not a third agent. **Done for world models**, in `campaign.py` and `rules.py`.
 5. **Recovery without a person, where that is safe.** Today an interrupted run always waits for a human. A training job may resume by itself only from a saved checkpoint whose hash and settings match. Everything else keeps the current rule. **Done for world models**, at most three times per job.
 
 ### MCP server and CLI
@@ -53,7 +54,7 @@ Checked on 1 January 2027 on Linux, with a live controller and scripted agents. 
 Problems found:
 
 - **A GridWorld study started over MCP skips the debate.** So does the CLI, unless `--negotiate` is given. The dashboard turns it on by default. World-model studies always have it, however they start. GridWorld is open.
-- **Neither could start a world-model study.** Fixed. Both can start one and follow its jobs, GPU time and progress. Reviewing the saved result again still takes the dashboard.
+- **Neither could start a world-model study.** Fixed. Both can start one, or a campaign, and follow its jobs, GPU time and progress. Reviewing the saved result again still takes the dashboard.
 - **MCP returned scores but no explanation.** Fixed for world models: both now return the finding in one sentence, the outcome, the 95% range and whether the data is made up. That sentence is written by the controller. Agent statements stay out.
 - **A stopped controller gave a vague message.** Fixed in both.
 
@@ -108,7 +109,7 @@ If 3 or 4 had failed, the result would have been reported as it was and the caus
 
 ### Step 3: protection against lucky results
 
-**In progress.** The aim is that KineMetis cannot report luck as a discovery.
+**The protections work on made-up data (2 January 2027). Real recordings come next, after your review.** The aim is that KineMetis cannot report luck as a discovery. It can now run a whole campaign from one request. Details are in [PROGRESS.md](../PROGRESS.md).
 
 **The rules of a campaign, fixed on 2 January 2027 before any campaign ran.** A campaign asks one question and tries one or more ideas on the same recordings.
 
@@ -135,18 +136,22 @@ A single study can only say that something *looks better*. "Confirmed" is a word
 
 So a confirmed win can be trusted, but a real lead of 1 mm will usually be missed. More recordings or more seeds would find more of them.
 
-**The protections are done when all of this holds on made-up data:**
+**The protections count as done when four things hold on made-up data.** These were fixed together with the rules:
 
-1. A useless idea is tried several times in the real app, with seeds picked so that at least one try looks better by luck. It is not reported as a win.
-2. At least 1,000 campaigns of 20 tries are put together from small models that were really trained on a useless idea. At most 2.5% of them confirm it.
-3. An idea that does help is confirmed, and the test set is opened exactly once.
-4. No page, command, MCP call or agent can use the second set or open the test set.
+| What had to hold | Result |
+|---|---|
+| 1. A useless idea is tried several times in the real app, with seeds picked so that at least one try looks better by luck. It is not reported as a win. | **Held.** The second of three tries looked better by 4.7 mm (95% range 3.2 to 6.4). The repeat found -0.3 mm (-2.9 to 2.6), so the answer was "Not confirmed" and the test recordings stayed closed. |
+| 2. At least 1,000 campaigns of 20 tries are put together from small models that were really trained on a useless idea. At most 2.5% of them confirm it. | **Held.** 2,000 campaigns from 1,800 trained models confirmed it in 0.1% of cases, and in 0.25% with the other version as the new one. In 39% and 61% of them, the search had found a lucky try. |
+| 3. An idea that does help is confirmed, and the test set is opened exactly once. | **Held.** It led by 19.2 mm in the search, 24.3 mm in the repeat and 27.5 mm on the test recordings. The permanent record shows one opening. |
+| 4. No page, command, MCP call or agent can use the second set or open the test set. | **Held for everything KineMetis offers.** Tests try the page, the command line, MCP, the file browser and an agent's plan, and all are refused. A person who edits the database or runs the research code by hand can still get around it. |
 
-**What step 3 needs.** All figures are *estimates* from steps 1 and 2. Everything after the first row waits for your review.
+**One rule became stricter while building.** Training is exactly repeatable, so running a lucky study again with the same seeds and repeating the copy would have given the same luck a second chance. A campaign now refuses to start if one of its tries shares its settings and any seed with a try that was already repeated.
+
+**What is left of step 3.** All figures are *estimates* from steps 1 and 2, and everything here waits for your review.
 
 | Part | Time | Needs |
 |---|---|---|
-| Build the protections and show the four points above on made-up data | 2 to 4 hours | No GPU and no downloads |
+| Write the step that opens LIBERO test recordings, and test it on made-up data and on training recordings | About 1 hour | No GPU and no downloads |
 | Download two more LIBERO bowl tasks, one for searching and one kept for confirming | A few minutes | 1.0 to 1.5 GB, free, Apache 2.0 licence |
 | Prepare both for V-JEPA 2 and DINOv2 | About 1 hour, up to 4 if the GPU runs hot | GPU, 13 GB of disk |
 | Confirm a known win, real against shuffled actions, on a new task | About 2 hours | GPU |
@@ -158,6 +163,9 @@ So a confirmed win can be trusted, but a real lead of 1 mm will usually be misse
 |---|---|---|
 | Weights, features and forecasts exist only on one laptop | Losing the drive loses the evidence. Each study's models can be rebuilt exactly in about two hours, but only from the prepared pictures and features. | Now, once you choose a second place |
 | **The bowl reader still limits small differences.** Even on the true future image it is wrong by 8.2 to 8.3 mm, down from 10.0. The world models are wrong by 12.5 to 13.0 mm at 25 steps, so a better encoder has about 4.5 mm to gain. | A lead of a millimetre or two can come from the reader. At 1 step, and for the arm, nearly all of it did. | Partly fixed. More tasks and cameras would help next. |
+| LIBERO has no second set of recordings yet, and no code opens LIBERO test recordings | Campaigns refuse real recordings until both exist | Step 3, next part |
+| Kept recordings wear out | Every campaign that repeats something on a second set makes that set a little less fresh. The form and the report count earlier uses, but nothing limits them. | More tasks, over time |
+| The dashboard sends about 22 KB for every finished study, each time it refreshes | 262 KB after a campaign of eight tries. Hundreds of studies would make the page slow. | Before step 4 |
 | Eight validation recordings of one task | Enough for the large effect of the actions. The encoder comparison would find a 2 mm lead about four times in five, but a 1 mm lead only about one time in three. *Estimates.* | Step 3 |
 | The recheck allows 1.5 mm of rounding between the GPU and the processor. The encoder comparison reached 0.94. | A false alarm would block a good study, and could waste a night | Before step 4 |
 | GitHub lists two known vulnerabilities in the research code's packages: `transformers` 5.22.2 (high, fixed in 5.25.0) and Pillow 13.0.0 (moderate, no fix yet) | Not urgent, because KineMetis uses neither affected feature. A newer `transformers` could change features slightly, so they must be compared before and after. | Step 3 |
@@ -172,7 +180,7 @@ Closed in step 1: GitHub's checks now lint and test the research code and run th
 | Decision | Recommendation | Needed by |
 |---|---|---|
 | A second place for the trained models and forecasts, 0.3 GB. The prepared pictures and features are another 6 GB. | An external drive or your own cloud storage. They are not on GitHub. | Now |
-| Download more LIBERO tasks (0.5 to 0.8 GB each, about 7 GB once prepared for both encoders) | Yes, at least two more, one kept only for confirming wins | Step 3 |
+| Download more LIBERO tasks (0.5 to 0.8 GB each, about 7 GB once prepared for both encoders) | Yes, at least two more, one kept only for confirming wins | Now |
 | Approve each GPU run, or each campaign | Each campaign, with a fixed limit. Until you decide, every GPU run still needs your approval. | Step 4 |
 | Laptop or rented cloud GPU | The laptop for step 3. Its memory is enough, and a study takes about two hours. Look again before step 4, when a night needs many studies. | Step 4 |
 | Hosted or local model for the agents | Test both on one finished study with a planted error, then choose | Step 4 |

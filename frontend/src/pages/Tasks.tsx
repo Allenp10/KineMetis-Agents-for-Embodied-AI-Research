@@ -349,9 +349,11 @@ export function Details() {
           >
             {t.research.study === "world_study"
               ? "View study"
-              : t.research.study
-                ? "View review"
-                : "View research round"}
+              : t.research.study === "world_campaign"
+                ? "View campaign"
+                : t.research.study
+                  ? "View review"
+                  : "View research round"}
           </button>
         )}
         {t.research && running(t) && (

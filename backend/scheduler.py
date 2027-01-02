@@ -3,7 +3,7 @@
 import asyncio
 import time
 
-from . import benchmarks, studies
+from . import benchmarks, campaign, studies
 from .lifecycle import STOP
 
 
@@ -12,6 +12,7 @@ async def run(engine):
         while True:
             engine.meter.checkpoint(engine.health)
             studies.dispatch(engine)
+            campaign.dispatch(engine)
             if time.time() - engine.last_watch > 10:
                 engine.last_watch = time.time()
                 for t in engine.s.tasks.values():
@@ -52,6 +53,7 @@ async def run(engine):
                     break
                 if (
                     t.get("standalone")
+                    or campaign.belongs(t)
                     or k in engine.jobs
                     or t["state"] in STOP
                     or any(

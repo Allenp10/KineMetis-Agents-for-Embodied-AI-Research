@@ -7,11 +7,15 @@ hash of this code and the hash of every earlier output. The first output is `dat
 lists every data file of the study with its hash. A job refuses to run if any of them differ.
 Lines that start with "km." are the only output that the controller reads. They carry numbers,
 hashes and fixed words, never error text.
+
+A job whose part is "test" works in the study's folder `test`, on the recordings that `unseal`
+opened there. Everything else it does is the same.
 """
 
 import json
 import os
 import re
+import shutil
 import sys
 import threading
 import time
@@ -22,7 +26,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from worldmodel import code_digest
-from worldmodel.data import Unprepared, listing
+from worldmodel.data import SealedSplit, Unprepared, listing
 from worldmodel.datasets import DATASETS, ENCODERS
 from worldmodel.prepare import Changed, Diverged, Hot, finish, sha256
 
@@ -65,6 +69,17 @@ def alone(path, wait=30):
         else:
             raise Busy
         yield
+
+
+def part_of(job, at):
+    """Where a job works: in the study itself, or in its part for the test recordings."""
+    if job["part"] != "test":
+        return at
+    folder, here = at.folder / "test", at.here / "test"
+    here.mkdir(exist_ok=True)
+    return SimpleNamespace(
+        about=at.about, data=folder / "recordings", folder=folder, here=here
+    )
 
 
 def check(job, at):
@@ -119,6 +134,55 @@ def data_of(at):
     return json.loads((at.folder / "data.json").read_text())
 
 
+def unseal(job, at):
+    """Open the sealed test recordings of a kept set, for one study.
+
+    No other code does that for a set that studies use. The controller allows it once per campaign,
+    after the repeat held, and writes that down first. The result is the folder `test`. It looks like
+    a study with the same models and readers, in which the test recordings are the scored ones.
+    """
+    from worldmodel import dynamics, synthetic
+    from worldmodel import reader as readers
+
+    opening = job["opening"] or {}
+    if opening.get("task") != job["study"] or not opening.get("campaign"):
+        raise SealedSplit("The controller did not open the test recordings.")
+    if not (at.about.kept and at.about.synthetic):
+        raise SealedSplit("These test recordings cannot be opened yet.")
+    known, target = data_of(at), at.folder / "test"
+    # An earlier attempt may have stopped halfway.
+    shutil.rmtree(target, ignore_errors=True)
+    root = target / "recordings"
+    folders = [("frames", "npz")]
+    folders += [(ENCODERS[k].folder, "npy") for k in known["encoders"]]
+    training = {n: r for n, r in known["demos"].items() if r["split"] == "train"}
+    for folder, end in folders:
+        (root / folder).mkdir(parents=True)
+        for name in training:
+            os.link(at.data / folder / f"{name}.{end}", root / folder / f"{name}.{end}")
+    # Both encoders are always written here, but a study lists only the ones it uses.
+    for encoder in at.about.encoders:
+        (root / ENCODERS[encoder].folder).mkdir(exist_ok=True)
+    opened = synthetic.unseal(root, job["data"])
+    for record in opened.values():
+        record["features"] = {k: record["features"][k] for k in known["encoders"]}
+    shutil.copy(at.data / "camera.json", root)
+    known |= {"scored": "test", "demos": training | opened}
+    files = [target / "data.json"]
+    files[0].write_text(json.dumps(known))
+    for arm in job["versions"]:
+        for seed in job["seeds"]:
+            files.append(target / f"{arm}-{seed}.pt")
+            os.link(at.folder / files[-1].name, files[-1])
+    for encoder in known["encoders"]:
+        everything = {"encoder": encoder, "recordings": at.about.training}
+        data = dynamics.Lessons(root, known, everything, 0, at.about.device)
+        name = f"reader-{encoder}.pt"
+        files.append(readers.look(readers.load(at.folder / name), data, target / name))
+    facts = {"test": len(opened)}
+    return {path.relative_to(at.folder).as_posix(): path for path in files}, facts
+
+
 def reader(job, at):
     """The measuring instrument of one encoder. Made before any model, and never from it."""
     from worldmodel import dynamics
@@ -163,8 +227,6 @@ def train(job, at):
 
 
 def forecast(job, at):
-    import shutil
-
     from worldmodel import dynamics
 
     # The finished models are recorded by now, so their step checkpoints can go.
@@ -202,6 +264,7 @@ def recheck(job, at):
         job["first"],
         job["main"],
         at.about.scale.heads,
+        at.folder.parent if job["part"] == "test" else None,
     )
     if wrong:
         note(at, f"Recheck found {len(wrong)} differences: {wrong[:20]}")
@@ -220,7 +283,8 @@ def export(job, at):
 
 
 STAGES = {
-    f.__name__: f for f in (check, reader, train, forecast, score, recheck, export)
+    f.__name__: f
+    for f in (check, reader, train, forecast, score, recheck, export, unseal)
 }
 
 
@@ -236,7 +300,10 @@ def run(job, at):
     for name, sha in job["inputs"].items():
         if sha256(at.folder / name) != sha:
             raise Changed(f"{name} changed.")
-    if job["stage"] in ("reader", "train", "forecast", "export"):
+    if job["stage"] in ("reader", "train", "forecast", "export", "unseal"):
+        if at.about.device != "cuda":
+            # PyTorch opens a GPU in every training step, even for a model on the processor.
+            os.environ["CUDA_VISIBLE_DEVICES"] = ""
         import torch
 
         from worldmodel.dynamics import limit_memory
@@ -246,13 +313,17 @@ def run(job, at):
         else:
             # More threads are slower for networks this small.
             torch.set_num_threads(4)
-    return STAGES[job["stage"]](job, at)
+    made, facts = STAGES[job["stage"]](job, part_of(job, at))
+    prefix = "test/" if job["part"] == "test" else ""
+    return {prefix + name: path for name, path in made.items()}, facts
 
 
 def reason(problem):
     """A fixed word for each kind of failure."""
     if isinstance(problem, Unprepared):
         return "unprepared"
+    if isinstance(problem, SealedSplit):
+        return "sealed"
     if isinstance(problem, (Changed, FileNotFoundError)):
         return "changed"
     if isinstance(problem, Hot):

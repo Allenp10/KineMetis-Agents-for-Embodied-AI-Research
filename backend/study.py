@@ -39,10 +39,13 @@ class Contract:
     prepare: Callable  # (e, t) -> fix the code that the jobs will run
     start: Callable  # (e, t, job, file name) -> command and contents of the job file
     verify: Callable  # (e, t) -> measurements, or ValueError if anything differs
-    outcome: Callable  # measurements -> one sentence
+    outcome: Callable  # (t, measurements) -> one sentence
     report: Callable  # t -> Markdown
     script: Callable  # (t, message type, data) -> reply of the scripted agents
     source: Callable  # hash of the checking code
+    # (e, t, measurements) -> further jobs that the result calls for. Anything it writes must be
+    # its last step, because the next log entry commits it together with the jobs.
+    more: Callable = lambda *_: []
 
 
 Changes = dict[str, int | Annotated[str, Field(max_length=20)]]
@@ -99,7 +102,7 @@ REVIEW = {
 
 Count = Annotated[int, Field(ge=0, le=10_000_000)]
 Sha = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
-Name = Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9.-]{0,60}$")]
+Name = Annotated[str, Field(pattern=r"^(test/)?[a-z0-9][a-z0-9.-]{0,60}$")]
 Fact = Annotated[str, Field(pattern=r"^[\w.+-]{1,40}$")] | Count
 # Why a job ended early. Some can be put right and tried again. The rest block the finding.
 WAIT = {
@@ -113,6 +116,7 @@ WAIT = {
 BLOCK = {
     "changed": "a saved file or number did not match its record, so there is no finding. Start a new study.",
     "diverged": "training produced invalid numbers, so there is no finding. Start a new study.",
+    "sealed": "these test recordings may not be opened, so there is no finding.",
     "code": "it failed, so there is no finding. The details are in the study log on this computer.",
 }
 
@@ -145,6 +149,7 @@ class Failed(Strict):
         "environment",
         "changed",
         "diverged",
+        "sealed",
         "code",
     ]
 
@@ -202,6 +207,18 @@ class Watch:
 def minutes(jobs):
     """Estimated GPU minutes."""
     return round(sum(j["estimate"] for j in jobs if j["gpu"]) / 60)
+
+
+def queued(job):
+    return job | dict(
+        status="queued",
+        attempts=0,
+        resumes=0,
+        checkpoint=None,
+        progress=None,
+        seconds=0,
+        orders={},
+    )
 
 
 def begin(contract, settings):
@@ -274,19 +291,7 @@ async def plan(e, t, contract):
             f"The plan needs about {r['estimate']} GPU minutes and the limit is {limit}. Nothing ran.",
         )
     contract.prepare(e, t)
-    r["jobs"] = [
-        job
-        | dict(
-            status="queued",
-            attempts=0,
-            resumes=0,
-            checkpoint=None,
-            progress=None,
-            seconds=0,
-            orders={},
-        )
-        for job in contract.jobs(r["config"])
-    ]
+    r["jobs"] = [queued(job) for job in contract.jobs(r["config"])]
     r["phase"] = following
     agreed = {k: r[k] for k in ("config", "plan", "code")}
     e.s.log(
@@ -527,14 +532,19 @@ async def check(e, t, contract):
         )
     if t["state"] in STOP:
         return
+    said = contract.outcome(t, v)
     if r["phase"] == "Verify":
-        r.update(verified=v, phase="Analyze")
-        e.s.log(t, "system", "verified", contract.outcome(v))
+        more = [queued(job) for job in contract.more(e, t, v)]
+        r.update(verified=v, phase="Run" if more else "Analyze")
+        if more:
+            r["jobs"] += more
+        e.s.log(t, "system", "verified", said, more=[job["id"] for job in more])
         return e.move(t, "RUNNING")
-    r["finding"] = contract.outcome(v)
+    r["finding"] = said
     t["report"] = contract.report(t)
-    # Made-up results are labelled and never become shared knowledge.
-    if not v["synthetic"]:
+    # Made-up results are labelled and never become shared knowledge. A campaign speaks for its
+    # studies, because one try says little.
+    if not v["synthetic"] and not r.get("campaign"):
         memory.save(
             e.s,
             t,

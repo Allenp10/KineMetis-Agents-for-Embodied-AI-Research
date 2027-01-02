@@ -8,6 +8,65 @@
 
 ## Verified locally on Windows
 
+### World models step 3, part 1: telling luck from a discovery (2 January 2027)
+
+**KineMetis can now search for something better without reporting luck as a discovery.** A campaign makes a fixed number of tries, repeats the best one on recordings that no search may use, and opens the test recordings of that set once if it holds. This is proved on made-up data. Nothing in this part used real recordings, the GPU, a download or a paid service, and the LIBERO test recordings are still sealed.
+
+The [rules](docs/WORLD_MODELS_PLAN.md#step-3-protection-against-lucky-results) were written down and pushed (`d74fb58`) before any campaign ran.
+
+**What is new**
+
+- **Campaigns.** One request from the page, the command line or MCP fixes the ideas, the number of tries, every seed and the GPU limit. The controller then runs the studies one at a time, keeps every try in the list and applies `backend/rules.py`. No agent takes part in that decision.
+- **Kept recordings.** Each practice set has a second one, made from other random numbers. No request can name it. A study can only use it with a line in a permanent table, which allows one repeat per campaign.
+- **Test recordings that open once.** Only code opens them, only for a repeat that held, and the database refuses a second time. A separate check makes sure that they are scored with exactly the models and position readers of the repeat.
+- **Nothing to tune to.** The page shows no pictures, paths or features of kept and test recordings. An exported campaign holds their scores and true positions, so that others can check them.
+- **Careful words.** A single study that looks better now says that it has not been repeated on new recordings, so it is not confirmed. It can be repeated once.
+- **Restarts.** What a campaign has done is read from its studies, so closing the app loses no try and runs none twice.
+
+**How often a useless idea is confirmed.** `scripts/false_wins.py` trains small models on an idea that cannot help: recorded actions instead of shuffled ones, where the recorded actions are random numbers too. It then puts campaigns together and applies the same rules. Each version takes its turn as the new one.
+
+| | Recorded actions as the new version | Shuffled actions as the new version |
+|---|---|---|
+| One try looks better | 3.1% | 5.8% |
+| A campaign of 20 tries has at least one lucky try | 39% | 61% |
+| Lost at the repeat, at the test recordings, or over luck in training | 754, 23 and 2 | 1,144, 78 and 2 |
+| **Campaigns that confirm it** | **2 of 2,000, or 0.1%** | **5 of 2,000, or 0.25%** |
+| Repeats without a search that would have confirmed it | 1 of 180 | 2 of 180 |
+
+- **What this means.** Searching alone would have announced a discovery in 39 to 61% of these campaigns. With the repeat and the test recordings, 0.1 to 0.25% still do. The limit set beforehand was 2.5%.
+- **How precise it is.** The campaigns draw on the same 1,800 models and 96 sets of recordings, so they are not 2,000 separate experiments. The 180 repeats are separate. Going by them, up to about 1% and 2% of campaigns could confirm it (95% limit).
+- **Almost useless, not perfectly.** Over all sets, shuffled actions did 0.10 mm better (standard error 0.04), on errors of about 43 mm. That is why each version takes its turn as the new one. A few wins of the shuffled version may be real.
+
+**Proof in the real app.** `scripts/world_study_check.py` with a real controller, real Linux jobs and real training of tiny networks on made-up recordings:
+
+| Case | Result |
+|---|---|
+| **A useless idea, three tries.** Recorded actions against shuffled ones, where the recorded ones are random | **Not confirmed.** Try 2 looked better by 4.7 mm (95% range 3.2 to 6.4), and tries 1 and 3 did not. The repeat of try 2 found -0.3 mm (-2.9 to 2.6). The test recordings were not opened. |
+| **An idea that helps, one try.** The same, where the recorded actions do drive the motion | **Confirmed.** Lead of 19.2 mm in the search, 24.3 mm in the repeat and 27.5 mm on the test recordings. Across the three training runs, 19.7 to 32.1 mm. The repeat and the test recordings were opened once each. |
+| The six cases from steps 1 and 2 | Same results as before. The study whose training and controller were killed still ends with exactly the same weights. |
+
+All eight ran in one go, in 20 minutes. The settings of the useless case were picked so that a try would look better by luck. That took some searching, because luck of this kind is rare on these recordings. With one past frame and all 24 training recordings, no three seeds in a row from 0 to 187 gave it. With 4 training recordings, seeds 10 to 12 did, mostly because one run led by 12.7 mm. The search only used recordings that a campaign may search. What the repeat would find was not known beforehand.
+
+**Found and fixed while checking**
+
+- **A loophole in the rules.** Training is exactly repeatable. Running a lucky study again with the same seeds and repeating the copy would have given the same luck a second chance. A campaign now refuses to start if one of its tries shares its settings and any seed with a try that was already repeated.
+- **A way to look at kept recordings.** The general file browser could open the folder of a repeat, and with it the forecasts on kept recordings. It now leaves them out.
+- **Luck shared between sets.** The first version of the measurement used the same seeds for every set of recordings, so their luck was not independent. Every set now has seeds of its own.
+- **PyTorch opened the GPU for work on the processor.** Every practice job took a little GPU memory, and many at once failed. Practice jobs can no longer see the GPU.
+
+**Checks**
+
+- **Tests.** All 261 Windows tests and 78 Linux tests pass, and so do Ruff, the type check and the frontend build. GitHub's checks now also run both campaigns and a short version of the measurement.
+- **The page.** The full browser check starts a campaign with two ideas whose lucky try fails its repeat, and repeats a finished study that is then confirmed. I read every new view on a screenshot.
+
+**What it does not show**
+
+- **Real recordings.** Campaigns refuse LIBERO for now. It has no second prepared task, and the code that opens LIBERO test recordings is not written.
+- **That small improvements are found.** The rules are strict. In the simulation in the plan, a true lead of 1 mm is confirmed in 4% of campaigns with one try, and a lead of 3 mm in 92%.
+- **The exact rate on real data.** How often luck passes depends on how much of it is in the training runs and how much in the recordings. That was measured with tiny models and five recordings per set, not with LIBERO.
+- **Protection from the owner of this computer.** Someone who edits the database, runs the research code by hand or approves a command that does can get around the rules. They guard against mistakes, agents and outside assistants.
+- **Ideas of its own.** A person lists the ideas. Choosing the next one belongs to step 4.
+
 ### World models M2, part 2: DINOv2 against V-JEPA 2 (2 January 2027)
 
 **There is no clear winner. On this task, a world model predicts the moving bowl about equally well with either encoder.** That finishes step 2 of the plan. The rules were fixed and pushed before DINOv2 was downloaded. The operator approved the download and the GPU time.

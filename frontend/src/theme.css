@@ -1337,9 +1337,26 @@ article summary {
   grid-column: 1 / -1;
   margin: 0;
 }
-.world-list button {
+.world-list button,
+.world-table button {
   padding: 3px 10px;
   font-size: 12px;
+}
+.world-idea {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 4px 14px 14px;
+}
+.world-idea legend {
+  padding: 0 6px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.world-idea .world-form {
+  margin-top: 0;
+}
+.world-idea > button {
+  margin-top: 10px;
 }
 .world-shown p {
   margin: 0;

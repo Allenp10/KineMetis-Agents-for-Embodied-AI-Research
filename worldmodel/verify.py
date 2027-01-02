@@ -50,7 +50,7 @@ def recordings(root, known, split):
 def windows(root, known, first):
     """Every scored window as (recording, row, horizon, moving, true now, true later)."""
     base = 0
-    for name, path in recordings(root, known, "validation"):
+    for name, path in recordings(root, known, known["scored"]):
         for h in HORIZONS:
             moves = set(moving(path[:, 3:], h))
             for t in range(first, len(path) - h):
@@ -245,10 +245,10 @@ class Prepared:
 
     def __init__(self, root, known):
         self.root, self.known = root, known
-        self.split = {
-            s: [n for n, r in known["demos"].items() if r["split"] == s]
-            for s in ("train", "validation")
-        }
+        self.training, self.scored = (
+            [n for n, r in known["demos"].items() if r["split"] == s]
+            for s in ("train", known["scored"])
+        )
         self.kept = {}
 
     def features(self, encoder, name):
@@ -260,18 +260,18 @@ class Prepared:
 
     def learned(self, version, seed):
         """Training recordings of one model. Worked out here again."""
-        names = sorted(self.split["train"])
+        names = sorted(self.training)
         random.Random(f"recordings {seed}").shuffle(names)
         return tuple(sorted(names[: version["recordings"]]))
 
     def scaled(self, version, seed):
-        """Validation features by first row, every validation action, and the scaling."""
+        """Scored features by first row, every action of those recordings, and the scaling."""
         names, encoder = self.learned(version, seed), version["encoder"]
         if (encoder, names) not in self.kept:
             mean, wide = spread_of(self.features(encoder, n) for n in names)
             level, reach = spread_of(self.actions(n) for n in names)
             reach, base, held, moves = np.maximum(reach, 1e-6), 0, {}, []
-            for name in self.split["validation"]:
+            for name in self.scored:
                 cells = self.features(encoder, name)
                 held[base] = ((cells - mean) / wide).astype(np.float32)
                 moves.append((self.actions(name) - level) / reach)
@@ -298,15 +298,12 @@ def check_models(root, known, folder, seeds, versions, first, heads, sample=24):
         file = folder / f"reader-{encoder}.pt"
         state = torch.load(file, map_location="cpu", weights_only=True)
         found = np.concatenate(
-            [
-                positions(state, data.features(encoder, n))
-                for n in data.split["validation"]
-            ]
+            [positions(state, data.features(encoder, n)) for n in data.scored]
         )
-        gap = 1000 * float(np.abs(found - state["validation"].numpy()).max())
+        gap = 1000 * float(np.abs(found - state["seen"].numpy()).max())
         furthest = max(furthest, gap)
         if gap > 1.5:
-            wrong.append(["reader", encoder, "validation", round(gap, 2)])
+            wrong.append(["reader", encoder, "seen", round(gap, 2)])
         readers[encoder] = state
     for arm, seed in ((a, s) for a in ARMS for s in seeds):
         version = versions[arm]
@@ -315,7 +312,7 @@ def check_models(root, known, folder, seeds, versions, first, heads, sample=24):
         with np.load(folder / f"forecasts-{seed}.npz") as file:
             saved = {k: file[k] for k in file.files}
         reader = readers[version["encoder"]]
-        if not np.array_equal(saved[f"reader_{arm}"], reader["validation"].numpy()):
+        if not np.array_equal(saved[f"reader_{arm}"], reader["seen"].numpy()):
             wrong.append([seed, arm, "reader"])
         report = json.loads((folder / f"forecasts-{seed}.json").read_text())
         rows, ends = saved["rows"], {b: b + len(v) for b, v in held.items()}
@@ -371,12 +368,49 @@ def check_models(root, known, folder, seeds, versions, first, heads, sample=24):
     return wrong, largest, furthest
 
 
-def check_result(root, folder, seeds, versions, first, main, heads):
-    """Every check on a finished result. Writes the receipt the export step needs."""
+def check_same(known, folder, origin):
+    """The opened test recordings must be judged by the models and readers of the study.
+
+    Returns the files that differ. A reader's readings belong to the recordings, so they may.
+    """
+    import torch
+
+    wrong = []
+    for path in sorted(origin.glob("*-[0-9]*.pt")):
+        if path.read_bytes() != (folder / path.name).read_bytes():
+            wrong.append([path.name, "differs"])
+    for encoder in known["encoders"]:
+        name = f"reader-{encoder}.pt"
+        first, second = (
+            torch.load(f / name, map_location="cpu", weights_only=True)
+            for f in (folder, origin)
+        )
+
+        def numbers(state):
+            parts = {k: v for k, v in state.items() if torch.is_tensor(v)}
+            parts |= {f"scaling {k}": v for k, v in state["scaling"].items()}
+            for i, net in enumerate(state["nets"]):
+                parts |= {f"{i} {k}": v for k, v in net.items()}
+            return {k: v for k, v in parts.items() if k != "seen"}
+
+        first, second = numbers(first), numbers(second)
+        if first.keys() != second.keys() or not all(
+            torch.equal(first[k], second[k]) for k in first
+        ):
+            wrong.append([name, "differs"])
+    return wrong
+
+
+def check_result(root, folder, seeds, versions, first, main, heads, origin=None):
+    """Every check on a finished result. Writes the receipt the export step needs.
+
+    origin is the folder of the study, if this is its part for the opened test recordings.
+    """
     checked = folder / "seeds-checked.json"
     checked.unlink(missing_ok=True)
     known = json.loads((folder / "data.json").read_text())
-    wrong = check_seeds(root, known, folder, first, main)
+    wrong = check_same(known, folder, origin) if origin else []
+    wrong += check_seeds(root, known, folder, first, main)
     models, largest, furthest = check_models(
         root, known, folder, seeds, versions, first, heads
     )

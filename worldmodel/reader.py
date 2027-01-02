@@ -3,8 +3,8 @@
 It is the measuring instrument of every study. There is one per encoder, always made the same
 way and before any model is scored. It learns from every training recording and from the extra
 pictures of `extra.py`, never from a validation or test recording. Three small networks that
-start differently are averaged. What they read from the true validation frames is kept with
-them, because no forecast can look more accurate than that.
+start differently are averaged. What they read from the true frames of the scored recordings is
+kept with them, because no forecast can look more accurate than that.
 """
 
 import numpy as np
@@ -74,7 +74,7 @@ def fit(tokens, targets, size, updates, seed):
 def make(data, root, listing, encoder, file, size, updates, rest=lambda: None):
     """Train the readers of one encoder and save them.
 
-    data holds every training recording, then the validation ones, scaled by the training ones.
+    data holds every training recording, then the scored ones, scaled by the training ones.
     """
     known = {k: data.scaling[k] for k in ("mean", "scale")}
     count = sum(data.lengths[: data.known])
@@ -95,8 +95,14 @@ def make(data, root, listing, encoder, file, size, updates, rest=lambda: None):
         nets.append(fit(everything, targets, size, updates, seed).state_dict())
     state = {"nets": nets, "scaling": known, "encoder": encoder}
     state |= {"centre": centre, "spread": spread}
-    read = Positions(state, known, data.device)
-    state["validation"] = torch.from_numpy(read(data.tokens[count:]))
+    return look(state, data, file)
+
+
+def look(state, data, file):
+    """Save readers with what they see on the true frames of the scored recordings in data."""
+    count = sum(data.lengths[: data.known])
+    read = Positions(state, data.scaling, data.device)
+    state = state | {"seen": torch.from_numpy(read(data.tokens[count:]))}
     finish(file, lambda part: torch.save(state, part))
     return file
 

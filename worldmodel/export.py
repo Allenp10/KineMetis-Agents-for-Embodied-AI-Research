@@ -4,8 +4,9 @@
 study calls it last. The command line only offers `camera`, which reads the camera's position
 from the simulator once, so paths can be drawn on images.
 
-Sliders on the page read these files. Nothing there starts a GPU job. Only validation
-recordings are written. The test split is never opened.
+Sliders on the page read these files. Nothing there starts a GPU job. They only show validation
+recordings. For the repeat of a campaign, `build` writes paths without pictures, because nobody
+should look at kept or test recordings. The controller checks the scores with those paths.
 
 Action choices other than "recorded" have no measured outcome. They show what the model
 predicts, which nobody has checked in the simulator.
@@ -171,8 +172,8 @@ def roll(model, read, data, rows, windows, room, history, colours=None):
     return places, maps
 
 
-def told(data, rows, history):
-    """Scaled actions for each choice on the page, as (rows, history - 1 + HORIZON, 7)."""
+def told(data, rows, history, kinds):
+    """Scaled actions for each of these choices, as (rows, history - 1 + HORIZON, 7)."""
     import torch
 
     from worldmodel.dynamics import span
@@ -186,7 +187,7 @@ def told(data, rows, history):
     )
     before = data.actions[rows - 1] * spread + middle
     past, future = window[:, : history - 1], window[:, history - 1 :]
-    for kind in ACTIONS:
+    for kind in kinds:
         if kind not in made:
             edited = change(kind, future * spread + middle, before)
             made[kind] = torch.cat([past, (edited - middle) / spread], dim=1)
@@ -215,7 +216,7 @@ def same_as_scored(paths, scored, room):
 
 
 def build(root, folder, target, job, about, tell=lambda *_, **__: None):
-    """Write the page's files for one checked three-seed result. Returns the manifest path."""
+    """Write the files for one checked three-seed result. Returns the path of their list."""
     import torch
 
     from worldmodel.dynamics import rest, restore, starts
@@ -233,11 +234,14 @@ def build(root, folder, target, job, about, tell=lambda *_, **__: None):
     listing = json.loads((folder / "data.json").read_text())
     versions, first, seeds = job["versions"], job["first"], results["seeds"]
     device = torch.device(about.device)
+    page = listing["scored"] == "validation" and not about.kept
+    kinds = [k for k in ACTIONS if page or k in ("recorded", "other")]
     checkpoints, seen, readers, worst, done = {}, [], [], 0.0, 0
     paths = maps = None
     for m, arm in enumerate(ARMS):
-        version = versions[arm]
-        colours = encoder_colours(root, listing, version["encoder"], device)
+        version, colours = versions[arm], None
+        if page:
+            colours = encoder_colours(root, listing, version["encoder"], device)
         for s, seed in enumerate(seeds):
             rest(device, tell)
             model, data, read, measured, _ = restore(
@@ -249,15 +253,17 @@ def build(root, folder, target, job, about, tell=lambda *_, **__: None):
                 ends = np.cumsum(data.lengths)
                 line = rows.numpy()
                 room = ends[np.searchsorted(ends, line, side="right")] - 1 - line
-                shape = (len(ARMS), len(seeds), len(ACTIONS), len(rows), HORIZON, 6)
+                shape = (len(ARMS), len(seeds), len(kinds), len(rows), HORIZON, 6)
                 paths = np.full(shape, np.nan)
-                maps = np.zeros((*shape[:2], *shape[3:5], 64, 3), np.uint8)
+                if page:
+                    maps = np.zeros((*shape[:2], *shape[3:5], 64, 3), np.uint8)
             if not s:
+                readers.append(measured)
+            if page and not s:
                 parts = data.tokens.split(256)
                 seen.append(np.concatenate([colours(read.convert(p)) for p in parts]))
-                readers.append(measured)
-            windows = told(data, rows.to(device), version["history"])
-            for a, kind in enumerate(ACTIONS):
+            windows = told(data, rows.to(device), version["history"], kinds)
+            for a, kind in enumerate(kinds):
                 shown = colours if kind == "recorded" else None
                 paths[m, s, a], colour = roll(
                     model,
@@ -276,7 +282,7 @@ def build(root, folder, target, job, about, tell=lambda *_, **__: None):
             with np.load(folder / f"forecasts-{seed}.npz") as saved:
                 for kind, way in pairs.items():
                     scored = {h: saved[f"{way}_{h}"] for h in (1, 5, 10, 25)}
-                    mine = paths[m, s, list(ACTIONS).index(kind)]
+                    mine = paths[m, s, kinds.index(kind)]
                     worst = max(worst, same_as_scored(mine, scored, room))
             done += 1
             tell("progress", step=done, steps=len(ARMS) * len(seeds))
@@ -284,21 +290,24 @@ def build(root, folder, target, job, about, tell=lambda *_, **__: None):
         raise ValueError("These forecasts do not match the scored ones.")
     recordings, base, offset = [], 0, 0
     for name, length in zip(data.names, data.lengths, strict=True):
-        if listing["demos"][name]["split"] != "validation":
-            raise ValueError("Only validation recordings may be shown.")
         count = length - 1 - first
         part = slice(offset, offset + count)
         own = slice(base, base + length)
         if rows[offset] != base + first or rows[offset + count - 1] != own.stop - 2:
             raise ValueError("The start frames do not line up.")
+        files = {"paths": made / f"{name}-paths.bin"}
+        files["paths"].write_bytes(pack(paths[:, :, :, part]).tobytes())
         with np.load(root / "frames" / f"{name}.npz") as saved:
-            sheet(saved["frames"], made / f"{name}.webp")
             actions = saved["actions"]
-        (made / f"{name}-paths.bin").write_bytes(pack(paths[:, :, :, part]).tobytes())
-        (made / f"{name}-maps.bin").write_bytes(
-            b"".join(own_maps[own].tobytes() for own_maps in seen)
-            + maps[:, :, part].tobytes()
-        )
+            if page:
+                files["sheet"] = made / f"{name}.webp"
+                sheet(saved["frames"], files["sheet"])
+        if page:
+            files["maps"] = made / f"{name}-maps.bin"
+            files["maps"].write_bytes(
+                b"".join(own_maps[own].tobytes() for own_maps in seen)
+                + maps[:, :, part].tobytes()
+            )
         bowl = data.positions[own, 3:]
         travelled = np.linalg.norm(bowl - bowl[0], axis=1) > 0.005
         recordings.append(
@@ -311,9 +320,7 @@ def build(root, folder, target, job, about, tell=lambda *_, **__: None):
                 "positions": pack(data.positions[own]).tolist(),
                 "readers": [pack(r[own]).tolist() for r in readers],
                 "gripper": np.sign(actions[:, 6]).astype(int).tolist(),
-                "sheet": describe_file(made / f"{name}.webp"),
-                "paths": describe_file(made / f"{name}-paths.bin"),
-                "maps": describe_file(made / f"{name}-maps.bin"),
+                **{kind: describe_file(path) for kind, path in files.items()},
             }
         )
         base, offset = base + length, offset + count
@@ -329,7 +336,7 @@ def build(root, folder, target, job, about, tell=lambda *_, **__: None):
         "task": about.task,
         "benchmark": about.benchmark,
         "encoders": {k: ENCODERS[k].name for k in listing["encoders"]},
-        "split": "validation",
+        "split": listing["scored"],
         "rate_hz": about.rate_hz,
         "horizon": HORIZON,
         "columns": COLUMNS,
@@ -337,7 +344,7 @@ def build(root, folder, target, job, about, tell=lambda *_, **__: None):
         "main": job["main"],
         "seen_maps": len(seen),
         "models": models,
-        "actions": [{"id": k, "label": v} for k, v in ACTIONS.items()],
+        "actions": [{"id": k, "label": ACTIONS[k]} for k in kinds],
         "seeds": seeds,
         "camera": json.loads((root / "camera.json").read_text()),
         "recordings": recordings,

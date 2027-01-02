@@ -1,19 +1,27 @@
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useState } from "react";
 import { FlaskConical, Pause, Play, X } from "lucide-react";
-import { api, Obj, running, sum, useApp } from "../../lib";
+import { Obj, running, useApp } from "../../lib";
 import { ExportStudy } from "../controls";
-import { Exchange, PHASES, Statement } from "./AgentReview";
+import { Exchange, Statement } from "./AgentReview";
+import { RepeatStudy } from "./Campaigns";
+import {
+  against,
+  begin,
+  Compared,
+  Fold,
+  Key,
+  Limit,
+  Option,
+  Permission,
+  Recordings,
+  SETTINGS,
+  Setup,
+  Shared,
+  told,
+  usePreview,
+} from "./ideas";
+import { day, open, paused, phase, Progress, time } from "./Progress";
 
-type Key = "encoder" | "history" | "updates" | "recordings";
-type Option = {
-  id: string;
-  label: string;
-  synthetic: boolean;
-  gpu: boolean;
-  encoders: { id: string; label: string }[];
-  usual: Record<Key, string | number>;
-  limits: Record<Exclude<Key, "encoder">, [number, number]>;
-};
 /** What the controller says a request would do. */
 type Preview = {
   question: string;
@@ -23,45 +31,7 @@ type Preview = {
   suggested: number;
 };
 
-const SETTINGS: { id: Key; label: string; compare: string }[] = [
-  { id: "encoder", label: "Encoder", compare: "Two encoders" },
-  {
-    id: "history",
-    label: "Past frames the model sees",
-    compare: "Two numbers of past frames",
-  },
-  {
-    id: "updates",
-    label: "Training updates",
-    compare: "Two training lengths",
-  },
-  {
-    id: "recordings",
-    label: "Training recordings",
-    compare: "Two amounts of training data",
-  },
-];
-const PLANNING: Obj = {
-  Propose: "Engineer is planning",
-  Question: "Supervisor is questioning the plan",
-  Answer: "Engineer is answering",
-  Approve: "Supervisor is deciding on the plan",
-  Run: "Running",
-};
-const day = (t: number) =>
-  new Date(t * 1000).toLocaleString([], {
-    day: "numeric",
-    month: "short",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-function time(seconds: number) {
-  if (seconds < 60) return `${Math.max(1, Math.round(seconds))} s`;
-  const m = Math.round(seconds / 60);
-  return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`;
-}
-
-/** Studies that the app ran by itself, newest first. */
+/** Every study that the app ran by itself, newest first. Campaigns run studies too. */
 export function useStudies(): Obj[] {
   const { tasks } = useApp();
   return tasks
@@ -74,11 +44,6 @@ const versions = (t: Obj): string[] =>
   t.research.about?.models || ["Real actions", "Shuffled actions"];
 const comparesActions = (t: Obj) =>
   (t.research.config.compare || "actions") === "actions";
-function title(t: Obj) {
-  const [first, second] = versions(t);
-  return `${first} against ${comparesActions(t) ? second.toLowerCase() : second}`;
-}
-
 function outcome(t: Obj) {
   const r = t.research;
   if (t.state === "COMPLETED") {
@@ -87,13 +52,13 @@ function outcome(t: Obj) {
       return comparesActions(t) ? "No clear improvement" : "No clear winner";
     const won = r.verified.outcome === "Improved" ? first : second;
     return comparesActions(t) && won === first
-      ? "Improvement confirmed"
-      : `Better with ${won}`;
+      ? "Looks better"
+      : `Looks better with ${won}`;
   }
-  if (t.state === "PAUSED") return "Paused";
+  if (paused(t)) return "Paused";
   if (t.state === "CANCELLED") return "Cancelled";
   if (!running(t)) return "Stopped, no finding";
-  return PLANNING[r.phase] || PHASES[r.phase] || "Working";
+  return phase(t);
 }
 
 /** Settings that the agents changed while they planned. */
@@ -116,40 +81,6 @@ function Changed({ r, options }: { r: Obj; options?: Option[] }) {
         .join(", ")}
       .
     </p>
-  );
-}
-
-function Progress({ r }: { r: Obj }) {
-  const jobs: Obj[] = r.jobs;
-  const finished = jobs.filter((j) => j.status === "done");
-  const job = jobs.find((j) => j.status !== "done");
-  const step = job?.progress?.step ?? job?.checkpoint?.step;
-  const steps = job?.progress?.steps ?? (job?.checkpoint ? job.steps || 0 : 0);
-  const part = job && steps ? job.estimate * Math.min(1, step / steps) : 0;
-  const all = sum(jobs, "estimate"),
-    done = sum(finished, "estimate") + part;
-  return (
-    <div className="world-progress">
-      <progress max={all} value={done} aria-label="Study progress" />
-      <p>
-        {job ? job.label : "All jobs finished"}
-        {job && steps > 0 && (
-          <>
-            {" · "}
-            {step.toLocaleString()} of {steps.toLocaleString()}
-            {job.stage === "train" ? " updates" : " models"}
-          </>
-        )}
-        {job?.progress?.gpu_c && ` · GPU at ${job.progress.gpu_c} °C, cooling`}
-      </p>
-      {r.waiting && <p>{r.waiting}. It starts by itself.</p>}
-      <p>
-        <em>
-          {finished.length} of {jobs.length} jobs done. About {time(all - done)}{" "}
-          left.
-        </em>
-      </p>
-    </div>
   );
 }
 
@@ -225,6 +156,7 @@ function Study({
     active = running(t);
   const command = (k: string) => act("tasks/" + t.id + "/" + k);
   const stopped = ["WAITING_FOR_HUMAN", "FAILED"].includes(t.state);
+  const data = options?.find((o) => o.id === r.config.data);
   return (
     <>
       {t.state === "COMPLETED" && <p>{r.finding}</p>}
@@ -241,10 +173,8 @@ function Study({
           {t.gate || "The study failed. Start a new one."}
         </p>
       )}
-      {t.state === "PAUSED" && <p role="status">{t.gate || "Paused."}</p>}
-      {r.jobs.length > 0 && (active || t.state === "PAUSED") && (
-        <Progress r={r} />
-      )}
+      {paused(t) && <p role="status">{t.gate || "Paused."}</p>}
+      {r.jobs.length > 0 && open(t) && <Progress r={r} />}
       <div className="actions">
         {t.state === "COMPLETED" && (
           <>
@@ -260,13 +190,13 @@ function Study({
             Pause
           </button>
         )}
-        {t.state === "PAUSED" && (
+        {paused(t) && (
           <button className="primary" onClick={() => command("resume")}>
             <Play size={15} />
             Resume
           </button>
         )}
-        {(active || t.state === "PAUSED") && (
+        {open(t) && (
           <button
             onClick={() => {
               if (confirm("Cancel this study? It cannot be continued."))
@@ -278,6 +208,9 @@ function Study({
           </button>
         )}
       </div>
+      {data &&
+        r.verified?.outcome === "Improved" &&
+        t.state === "COMPLETED" && <RepeatStudy t={t} gpu={data.gpu} />}
       {r.plan.proposal && (
         <details>
           <summary>What the agents said</summary>
@@ -301,73 +234,29 @@ function Study({
   );
 }
 
-/** A whole number, or nothing if the field is empty. */
-const number = (value: string) => (value.trim() ? Number(value) : undefined);
-
 function NewStudy({ options }: { options: Option[] }) {
   const { act, error } = useApp();
   const [id, choose] = useState(options[0].id),
-    [compare, vary] = useState<"actions" | Key>("actions"),
-    // Empty means that the agents decide, except for the two values being compared.
-    [chosen, set] = useState<Partial<Record<Key | "candidate", string>>>({}),
+    [idea, vary] = useState(begin("actions", options[0])),
     [limit, allow] = useState<number>(),
     [agreed, agree] = useState(false),
-    [busy, setBusy] = useState(false),
-    [preview, show] = useState<Preview>(),
-    [problem, fail] = useState("");
+    [busy, setBusy] = useState(false);
   const option = options.find((o) => o.id === id) || options[0];
-  const change = (key: Key | "candidate", value: string) => {
-    set({ ...chosen, [key]: value });
-    agree(false);
+  const fields = {
+    option,
+    idea,
+    set: (next: typeof idea) => {
+      vary(next);
+      agree(false);
+    },
+    free: "Up to the agents, usually",
   };
-  const wanted = {
-    data: id,
-    compare,
-    candidate:
-      compare === "actions"
-        ? undefined
-        : compare === "encoder"
-          ? chosen.candidate
-          : number(chosen.candidate || ""),
-    encoder: chosen.encoder || undefined,
-    history: number(chosen.history || ""),
-    updates: number(chosen.updates || ""),
-    recordings: number(chosen.recordings || ""),
-  };
-  const key = JSON.stringify(wanted);
-  useEffect(() => {
-    let current = true;
-    const timer = setTimeout(() => {
-      api("world-model/studies/preview", wanted)
-        .then((p) => {
-          if (!current) return;
-          show(p);
-          fail("");
-        })
-        .catch((e: Error) => {
-          if (!current) return;
-          show(undefined);
-          fail(e.message);
-        });
-    }, 200);
-    return () => {
-      current = false;
-      clearTimeout(timer);
-    };
-  }, [key]);
+  const wanted = { data: id, ...told(idea) };
+  const [preview, problem] = usePreview<Preview>(
+    "world-model/studies/preview",
+    wanted,
+  );
   const minutes = limit ?? preview?.suggested ?? 10;
-
-  function compared(next: "actions" | Key, from = option) {
-    vary(next);
-    agree(false);
-    if (next === "actions") return set({});
-    const usual = String(from.usual[next]);
-    const other =
-      next === "encoder"
-        ? from.encoders.find((e) => e.id !== usual)?.id || usual
-        : "";
-    set({ [next]: usual, candidate: other });
-  }
 
   async function start(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -386,103 +275,28 @@ function NewStudy({ options }: { options: Option[] }) {
     agree(false);
   }
 
-  /** One setting. The agents decide it if it may be left empty and is. */
-  function field(setting: Key, name: string, value: Key | "candidate") {
-    const open = value !== "candidate" && setting !== compare;
-    const usual = option.usual[setting];
-    const free =
-      "Up to the agents, usually " +
-      (option.encoders.find((e) => e.id === usual)?.label ||
-        usual.toLocaleString());
-    if (setting === "encoder")
-      return (
-        <label>
-          {name}
-          <select
-            aria-label={name}
-            value={chosen[value] || ""}
-            onChange={(e) => change(value, e.target.value)}
-          >
-            {open && <option value="">{free}</option>}
-            {option.encoders.map((e) => (
-              <option key={e.id} value={e.id}>
-                {e.label}
-              </option>
-            ))}
-          </select>
-        </label>
-      );
-    const [least, most] = option.limits[setting];
-    return (
-      <label>
-        {name}
-        <input
-          type="number"
-          min={least}
-          max={most}
-          required={!open}
-          placeholder={open ? free : `${least} to ${most}`}
-          value={chosen[value] || ""}
-          onChange={(e) => change(value, e.target.value)}
-        />
-      </label>
-    );
-  }
-
-  const about = SETTINGS.find((s) => s.id === compare);
   return (
     <form className="world-form" onSubmit={start}>
-      <label>
-        Recordings
-        <select
-          aria-label="Recordings"
-          value={id}
-          onChange={(e) => {
-            const next = options.find((o) => o.id === e.target.value)!;
-            choose(next.id);
-            allow(undefined);
-            compared(compare, next);
-          }}
-        >
-          {options.map((o) => (
-            <option key={o.id} value={o.id}>
-              {o.label}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label>
-        Compare
-        <select
-          aria-label="Compare"
-          value={compare}
-          onChange={(e) => compared(e.target.value as "actions" | Key)}
-        >
-          <option value="actions">Real and shuffled actions</option>
-          {SETTINGS.map((s) => (
-            <option key={s.id} value={s.id}>
-              {s.compare}
-            </option>
-          ))}
-        </select>
-      </label>
-      {about && field(about.id, "New version", "candidate")}
-      {about && field(about.id, "Compared with", about.id)}
+      <Recordings
+        options={options}
+        value={id}
+        choose={(next) => {
+          choose(next.id);
+          allow(undefined);
+          fields.set(begin(idea.compare, next));
+        }}
+      />
+      <Compared {...fields} />
       {option.gpu && (
-        <label>
-          GPU limit in minutes
-          <input
-            type="number"
-            min={10}
-            max={720}
-            required
-            value={minutes}
-            onChange={(e) => {
-              allow(Number(e.target.value));
-              agree(false);
-            }}
-          />
-        </label>
+        <Limit
+          minutes={minutes}
+          least={10}
+          most={720}
+          allow={(m) => {
+            allow(m);
+            agree(false);
+          }}
+        />
       )}
       {preview && (
         <p className="wide">
@@ -491,7 +305,7 @@ function NewStudy({ options }: { options: Option[] }) {
           {option.gpu
             ? `This needs about ${time(preview.minutes * 60)} of GPU time, cooling included.` +
               (preview.minutes > minutes
-                ? compare === "updates"
+                ? idea.compare === "updates"
                   ? " That is over your limit, so the agents will stop before anything runs."
                   : " The agents will shorten the training to fit your limit."
                 : "")
@@ -512,9 +326,7 @@ function NewStudy({ options }: { options: Option[] }) {
           </em>
         </p>
         <div className="world-form">
-          {SETTINGS.filter((s) => s.id !== compare).map((s) => (
-            <div key={s.id}>{field(s.id, s.label, s.id)}</div>
-          ))}
+          <Shared {...fields} />
           <label>
             Three seeds
             <input name="seeds" defaultValue="0, 1, 2" required />
@@ -522,14 +334,7 @@ function NewStudy({ options }: { options: Option[] }) {
         </div>
       </details>
       {option.gpu && (
-        <label className="world-check wide">
-          <input
-            type="checkbox"
-            checked={agreed}
-            onChange={(e) => agree(e.target.checked)}
-          />
-          Allow up to {minutes} minutes of GPU time
-        </label>
+        <Permission minutes={minutes} agreed={agreed} agree={agree} />
       )}
       <div className="actions wide">
         <button
@@ -546,21 +351,21 @@ function NewStudy({ options }: { options: Option[] }) {
 }
 
 export function Studies({
+  setup,
   shown,
   show,
 }: {
+  setup?: Setup;
   shown: string;
   show: (id: string) => void;
 }) {
-  const studies = useStudies();
-  const [setup, load] = useState<{ available: boolean; options: Option[] }>();
-  useEffect(() => {
-    api("world-model/studies")
-      .then(load)
-      .catch(() => {});
-  }, []);
+  const { tasks } = useApp();
+  const studies = useStudies().filter((t) => !t.research.campaign);
   const [latest, ...earlier] = studies;
-  const open = latest && (running(latest) || latest.state === "PAUSED");
+  const busy = tasks.some(
+    (t: Obj) =>
+      ["world_study", "world_campaign"].includes(t.research?.study) && open(t),
+  );
   const label = (t: Obj) =>
     setup?.options.find((o) => o.id === t.research.config.data)?.label ||
     "Study";
@@ -581,7 +386,7 @@ export function Studies({
         <>
           <p>
             <strong>
-              {label(latest)}: {title(latest)}
+              {label(latest)}: {against(versions(latest))}
             </strong>{" "}
             <em>
               {day(latest.created)} · seeds{" "}
@@ -611,7 +416,8 @@ export function Studies({
           <ul className="world-list">
             {earlier.map((t) => (
               <li key={t.id}>
-                {label(t)}: {title(t)}, {day(t.created)}. {outcome(t)}.{" "}
+                {label(t)}: {against(versions(t))}, {day(t.created)}.{" "}
+                {outcome(t)}.{" "}
                 {t.state === "COMPLETED" && (
                   <button disabled={shown === t.id} onClick={() => show(t.id)}>
                     {shown === t.id ? "Shown below" : "Show its forecasts"}
@@ -622,15 +428,14 @@ export function Studies({
           </ul>
         </details>
       )}
-      {!open && setup && (
-        <details>
-          <summary>New study</summary>
+      {!busy && setup && (
+        <Fold title="New study">
           {setup.available ? (
             <NewStudy options={setup.options} />
           ) : (
             <p>Studies need Ubuntu in WSL on this computer.</p>
           )}
-        </details>
+        </Fold>
       )}
     </section>
   );

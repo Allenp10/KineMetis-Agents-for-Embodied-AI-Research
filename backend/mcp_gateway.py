@@ -10,7 +10,7 @@ from mcp.server import Server
 from mcp.server.stdio import stdio_server
 from pydantic import Field
 
-from . import world_study
+from . import campaign, world_study
 from .gateway import Grant
 from .messages import Strict
 from .settings import ROOT
@@ -48,6 +48,12 @@ def build_server(request, role="supervisor", grant: Grant | None = None):
         allowed["run_study"] = (
             Empty,
             f"Submit one preauthorized world model study on {grant.study.data}, using at most {grant.study.gpu_minutes} GPU minutes. {plan['question']} It then runs by itself. Follow it with task_status. Never retry an uncertain submission.",
+        )
+    elif grant and grant.campaign:
+        plan = grant.campaign
+        allowed["run_study"] = (
+            Empty,
+            f"Submit one preauthorized campaign, using at most {plan.gpu_minutes} GPU minutes. {campaign.told(plan)} It then runs by itself. Follow it with task_status. Never retry an uncertain submission.",
         )
     elif grant:
         allowed["run_study"] = (
@@ -120,7 +126,14 @@ def launch_config(args, grant):
     ]
     if grant:
         cmd.extend(["--allow-study", grant.protocol, "--grant-id", grant.grant_id])
-        chosen = grant.study.model_dump(exclude_unset=True) if grant.study else {}
+        chosen = grant.study or grant.campaign
+        chosen = chosen.model_dump(exclude_unset=True) if chosen else {}
+        if grant.campaign:
+            # The command line names one idea by its settings, and a finished study by --confirm.
+            (idea,) = chosen.pop("ideas", [{}])
+            chosen |= idea
+            if "study" in chosen:
+                chosen["confirm"] = chosen.pop("study")
         for key, value in chosen.items():
             cmd.append("--" + key.replace("_", "-"))
             if value is not True:

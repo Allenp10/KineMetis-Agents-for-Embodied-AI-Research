@@ -1,6 +1,7 @@
 """Exercise a disposable loopback controller without touching the operator database."""
 
 import asyncio
+import json
 import os
 import socket
 import sys
@@ -21,8 +22,11 @@ async def check(directory):
     forecasts = Path(directory) / "world-model"
     write(forecasts)
     os.environ["WORLD_MODELS_DIR"] = str(forecasts)
-    # A study on the page runs every step except the real training.
+    # A study on the page runs every step except the real training. One try of the useless idea
+    # looks better by luck, so the page has to show a result that does not hold.
     fake_jobs(setattr, Path(directory) / "behavior.json")
+    lucky = json.dumps({"export-1@13": "better"})
+    (Path(directory) / "behavior.json").write_text(lucky)
     for role in ("WORKER", "SUPERVISOR"):
         os.environ[role + "_PROVIDER"] = "mock"
         os.environ[role + "_MODEL"] = "offline"
