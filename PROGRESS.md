@@ -8,6 +8,58 @@
 
 ## Verified locally on Windows
 
+### World models M2, part 2: DINOv2 against V-JEPA 2 (2 January 2027)
+
+**There is no clear winner. On this task, a world model predicts the moving bowl about equally well with either encoder.** That finishes step 2 of the plan. The rules were fixed and pushed before DINOv2 was downloaded. The operator approved the download and the GPU time.
+
+| Bowl error while it moves | DINOv2 | V-JEPA 2 | DINOv2's lead (95% range) | Position readers alone | Bowl stays still |
+|---|---|---|---|---|---|
+| 1 step | 7.2 mm | 8.9 mm | 1.7 mm (0.7 to 2.5) | 7.1 and 8.6 mm | 5.8 mm |
+| 5 steps | 9.1 mm | 9.6 mm | 0.5 mm (-1.1 to 1.9) | 7.8 and 8.2 mm | 23.2 mm |
+| 10 steps | 10.5 mm | 11.0 mm | 0.4 mm (-1.6 to 2.2) | 8.2 and 8.3 mm | 41.9 mm |
+| **25 steps, which decides** | **12.5 mm** | **13.0 mm** | **0.5 mm (-0.8 to 1.8)** | 8.2 and 8.3 mm | 84.5 mm |
+
+| Seed, 25 steps | DINOv2 | V-JEPA 2 | DINOv2's lead |
+|---|---|---|---|
+| 0 | 11.72 mm | 13.62 mm | 1.91 mm |
+| 1 | 13.44 mm | 13.18 mm | -0.26 mm |
+| 2 | 12.36 mm | 12.20 mm | -0.16 mm |
+
+To count as better, an encoder needed the lower error in all three seeds and a range that excludes zero. DINOv2 had the lower error in one seed, and its range includes zero.
+
+**What this means**
+
+- **The training run matters as much as the encoder.** Seeds of the same encoder differ by up to 1.7 mm. The two encoders differ by 0.5 mm.
+- **It rules out a large difference, not a small one.** Going by the spread seen here, the rule would find a true lead of 2 mm about four times in five, and one of 1 mm about one time in three. That is a rough estimate. The range above is over recordings. Over the three training runs it is wider, -2.5 to 3.5 mm.
+- **The model uses the robot's actions with DINOv2 too.** Given actions from other moments, its error rises from 12.5 to 51.8 mm.
+- **The position readers explain the side results.** At 1 step DINOv2 leads by 1.7 mm, and its reader alone is better by 1.5. It also places the arm 1.6 to 2.2 mm better from 1 to 10 steps, and its reader's lead of about 2.2 mm covers all of that. V-JEPA 2 is 1.0 to 1.2 mm better on a bowl at rest, but that range includes zero and its reader explains at least half. None of these was the main measure.
+- **Both had almost stopped improving.** The last 250 updates lowered the error on validation features by less than half a percent.
+
+**Checks**
+
+- **The numbers.** The study's own recheck and the app's recheck found no mismatch. A third script, written before any DINOv2 score existed, applied the rules with its own code and got the same errors and the same answer.
+- **The V-JEPA 2 models are exactly those of the first study,** number for number, although the code around training has changed since.
+- **The evidence.** All 17 files of study `ebcf066964e7` match the hashes in the app's export, and the code in the export is the code in this repository.
+- **DINOv2.** The weights match the published hash. A fresh encoding of a sample from all 42 recordings and 34 extra sets matched the saved features. Every GPU stage of the study ran on made-up data first.
+- **Rounding.** Between the GPU and the processor, sampled forecasts differ by at most 0.7% in features and 0.94 mm in positions. The recheck allows 3% and 1.5 mm. The rehearsal had suggested 0.62 mm, so there is less room than expected.
+- **Tests.** No code changed in this part. All 219 Windows tests, 70 Linux tests, Ruff, the frontend build and the full browser check pass.
+
+| | Estimate | Measured |
+|---|---|---|
+| Download | 1.2 GB, a few minutes | 1.2 GB, 33 seconds |
+| DINOv2 features | About 50 minutes | 8 minutes |
+| The study, started with one command | 2.5 to 3 hours | 1 hour 53 minutes, with no interruptions |
+| Disk | About 4 GB | 4.0 GB |
+| Hottest GPU reading | | 87 °C |
+
+**What it does not show**
+
+- **Other tasks, cameras or changes to the scene.** It covers one task, one camera and eight validation recordings. The test recordings are still sealed.
+- **Planning.** Only prediction was measured. No robot carried anything out.
+- **V-JEPA 2 on video.** It is a video model, but here it sees one picture at a time, like DINOv2. Its grasp of motion was not tested.
+- **DINOv2 at its best.** Network size, training length and the position reader were chosen with V-JEPA 2. Nothing was tuned for DINOv2.
+- **An independent opinion.** The agents were scripted. No AI model or other person has judged the result.
+
 ### World models M2, part 1: a study can compare any two settings (1 January 2027)
 
 **A study can now compare two encoders, two histories, two training lengths or two amounts of data, and the settings the agents agree on are the ones that run.** That is everything in step 2 of the plan except the comparison itself. Whole studies are proved on made-up data. On the real recordings, everything after training was rehearsed without the GPU. DINOv2 has not been downloaded, and nothing in this part used the GPU or a paid service.

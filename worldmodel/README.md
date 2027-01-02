@@ -3,8 +3,8 @@
 Runs in a Linux GPU environment and never imports `backend`. The plan is in
 [WORLD_MODELS_PLAN.md](../docs/WORLD_MODELS_PLAN.md) and measured results are in
 [PROGRESS.md](../PROGRESS.md). A study compares two versions of a world model that differ in one
-setting, with three seeds each, and KineMetis runs it by itself. So far only real against shuffled
-actions has been run on real recordings. There is no planner yet.
+setting, with three seeds each, and KineMetis runs it by itself. On real recordings it has compared
+real with shuffled actions, and DINOv2 with V-JEPA 2. There is no planner yet.
 
 ## Pinned inputs
 
@@ -12,7 +12,7 @@ actions has been run on real recordings. There is no planner yet.
 |---|---|---|
 | LIBERO demonstrations, one task (Apache 2.0) | `yifengzhu-hf/LIBERO-datasets` at `f13aa24a3da8c43c7225569f28c562979fa0e35a` | `75ede0cf5fbfc925093671b55032ad80f1b1f1cf35442ec6c663460d37d3e0b3` |
 | V-JEPA 2 ViT-L weights (MIT) | `facebook/vjepa2-vitl-fpc64-256` at `b3c1679b7c34d3255ef3547f27c7b226aefab26f` | `25466aef85727d16546c6cf8c99f12fcfad9cbca8225d45f23685e2e025b786b` |
-| DINOv2 ViT-L weights (Apache 2.0), not downloaded yet | `facebook/dinov2-large` at `47b73eefe95e8d44ec3623f8890bd894b6ea2d6c` | `399fba97a95f22c36834418bc69373364a99af3a1153da1c0fb31db567c92e23` |
+| DINOv2 ViT-L weights (Apache 2.0) | `facebook/dinov2-large` at `47b73eefe95e8d44ec3623f8890bd894b6ea2d6c` | `399fba97a95f22c36834418bc69373364a99af3a1153da1c0fb31db567c92e23` |
 
 The task is `pick_up_the_black_bowl_from_table_center_and_place_it_on_the_plate`.
 Packages are those of the LIBERO runner, plus `h5py` 3.16.0.

@@ -8,7 +8,7 @@ Parts 1 to 6 were written on 31 December 2026, after reading this repository and
 
 ---
 
-## 0. Goal, status and gaps (1 January 2027)
+## 0. Goal, status and gaps (2 January 2027)
 
 **Read this first. Where it disagrees with a later part, this part wins.** Part 5 is the original Codex goal and is now history.
 
@@ -86,26 +86,16 @@ That shows the app can be trusted to run this study. It is the same calculation 
 
 If 3 or 4 had failed, the result would have been reported as it was and the cause found before step 2.
 
-### Step 2 status (1 January 2027)
+### Step 2 status (2 January 2027)
 
-**Built and tested. The comparison of DINOv2 with V-JEPA 2 has not run. It waits for your review.** It needs your approval for two things: downloading DINOv2 (1.2 GB) and using the GPU. Details are in [PROGRESS.md](../PROGRESS.md).
+**Done. There is no clear winner between DINOv2 and V-JEPA 2.** Once DINOv2's features were ready, one request ran the whole study in 1 hour 53 minutes. At 25 steps the model using DINOv2 is wrong by 12.5 mm and the one using V-JEPA 2 by 13.0 mm. DINOv2 has the lower error in one seed of three, and the 95% range of its lead is -0.8 to 1.8 mm. Details are in [PROGRESS.md](../PROGRESS.md).
 
+- **What it answers.** On this task, for prediction, the choice between these two encoders matters no more than the luck of a training run. It rules out a large difference. A lead of about 1 mm could have been missed.
+- **What it leaves open.** Other tasks, changes of camera, lighting and objects, and planning. V-JEPA 2 saw one picture at a time, not video.
 - **Settings.** A study compares two versions of a model that differ in one setting: actions, encoder, past frames, training length or amount of data. The controller checks every value against its limits, and refuses a plan that goes outside them or changes something you fixed.
 - **Agents.** Whatever you leave open is theirs to choose, and the finished models have those settings. The scripted agents still only shorten the training. A live model that uses the other choices belongs to step 4.
-- **DINOv2.** The code is ready and was tested with a small random model. Nothing has been downloaded.
 
-**What the comparison takes.** These are estimates:
-
-| | Estimate | Where it comes from |
-|---|---|---|
-| Download | 1.2 GB, free, Apache 2.0 licence | The model page |
-| DINOv2 features | About 50 GPU minutes, mostly cooling | 6,986 pictures at the pace V-JEPA 2 kept on a hot GPU |
-| The study | 2.5 to 3 hours on the GPU. It pauses at the limit, suggested 240 minutes. | The first real study trained the same number of models in 137 minutes. The app estimates 179 for this one. |
-| Disk | About 4 GB | The model, and features the size of V-JEPA 2's |
-| GPU memory | About 4 GB free, so no games | The peak of the first real study |
-| Fees | None | Everything runs on this computer |
-
-**The rules for the encoder comparison, fixed before any DINOv2 score exists:**
+**The rules for the encoder comparison, fixed before any DINOv2 score existed:**
 
 1. **Question.** Does a world model predict the moving bowl better with DINOv2 than with V-JEPA 2? DINOv2 is the candidate. Both are ViT-L models, and both see the same pictures, scaled to their own input size.
 2. **Same treatment.** Real actions, three past frames, 2,000 updates, all 34 training recordings and seeds 0, 1 and 2. Starting weights and training moments are the same. If the GPU limit forces shorter training, both get shorter.
@@ -114,15 +104,30 @@ If 3 or 4 had failed, the result would have been reported as it was and the caus
 5. **Position reader.** Each encoder gets its own, made in the same way before any world model is trained: three small networks, averaged, that learn from the same training recordings and the same 2,040 extra simulator pictures. The design was chosen with V-JEPA 2 and training recordings only. It is not changed after DINOv2 is scored.
 6. **What a win would mean.** The errors cover predicting features and reading positions from them together, because each encoder needs its own reader. Each reader's own error is reported next to the result, and the finding says whether the gap between the two readers is enough to explain the whole lead. If it is, the result is not evidence of better prediction.
 
+**By these rules:** neither encoder is better. Nothing was changed after DINOv2 was scored. At 25 steps the two readers are nearly equal, at 8.2 and 8.3 mm, so they neither made nor hid a lead.
+
+### Step 3: what it needs
+
+**Not started. It waits for your review.** The aim is that KineMetis cannot report luck as a discovery. All figures are *estimates* from steps 1 and 2.
+
+| Part | Time | Needs |
+|---|---|---|
+| Record every attempt, make a win repeat on recordings the search never used, and let only code open the test set, once. Then show on made-up data that a useless idea, tried many times, is never reported as a win. | 2 to 4 hours | No GPU and no downloads |
+| Download two more LIBERO bowl tasks, one for searching and one kept for confirming | A few minutes | 1.0 to 1.5 GB, free, Apache 2.0 licence |
+| Prepare both for V-JEPA 2 and DINOv2 | About 1 hour, up to 4 if the GPU runs hot | GPU, 13 GB of disk |
+| Confirm a known win, real against shuffled actions, on a new task | About 2 hours | GPU |
+| Optional: repeat the encoder comparison on both new tasks. With three times the recordings, a 1 mm lead would be found about seven times in ten instead of one in three, if the tasks behave alike. | About 4 hours | GPU |
+
 ### Known gaps
 
 | Gap | Why it matters | Fix in |
 |---|---|---|
-| Weights, features and forecasts exist only on one laptop | Losing the drive loses the evidence. The models can be rebuilt exactly in about 2 hours 20 minutes, but only from the prepared recordings and features. | Now, once you choose a second place |
-| **The bowl reader still limits small differences.** Even on the true future image the new reader is wrong by 8.3 mm, down from 10.0. The V-JEPA 2 model is wrong by 11.0 mm at 10 steps and 13.0 mm at 25, so a better encoder has about 2.7 and 4.7 mm to gain. | A lead of a millimetre or two can come from the reader. That is why the encoder comparison uses 25 steps and reports each reader's own error. | Partly fixed. More tasks and cameras would help next. |
-| Eight validation recordings of one task | Enough for the large effect found so far, too few for many small ones | Step 3 |
+| Weights, features and forecasts exist only on one laptop | Losing the drive loses the evidence. Each study's models can be rebuilt exactly in about two hours, but only from the prepared pictures and features. | Now, once you choose a second place |
+| **The bowl reader still limits small differences.** Even on the true future image it is wrong by 8.2 to 8.3 mm, down from 10.0. The world models are wrong by 12.5 to 13.0 mm at 25 steps, so a better encoder has about 4.5 mm to gain. | A lead of a millimetre or two can come from the reader. At 1 step, and for the arm, nearly all of it did. | Partly fixed. More tasks and cameras would help next. |
+| Eight validation recordings of one task | Enough for the large effect of the actions. The encoder comparison would find a 2 mm lead about four times in five, but a 1 mm lead only about one time in three. *Estimates.* | Step 3 |
+| The recheck allows 1.5 mm of rounding between the GPU and the processor. The encoder comparison reached 0.94. | A false alarm would block a good study, and could waste a night | Before step 4 |
 | Scripted agents cannot think of anything | The loop would run, but not do research | Step 4 |
-| The laptop overheats. Six models took 2 hours 18 minutes in the app and about 2 hours 40 minutes by hand. | Three or four studies of that size in a night | Step 4 limits |
+| The laptop gets hot, and cooling pauses take time. The same kind of study took 2 hours 18 minutes one day and 1 hour 53 minutes the next. | Three or four studies of that size in a night | Step 4 limits |
 | An agent model and training cannot share the 8 GB GPU | They must take turns, or the agents use a hosted model | Step 4 |
 
 Closed in step 1: GitHub's checks now lint and test the research code and run three practice studies. `verify.py` recomputes every reported error, including arm, still-bowl and feature errors. The robot data check passes or fails, and a study on real recordings refuses to start training without a pass.
@@ -131,10 +136,10 @@ Closed in step 1: GitHub's checks now lint and test the research code and run th
 
 | Decision | Recommendation | Needed by |
 |---|---|---|
-| A second place for the trained models, features and forecasts, about 3 GB | An external drive or your own cloud storage. They are too large for GitHub. | Now |
-| Download DINOv2 (1.2 GB), then run the encoder comparison: about 50 GPU minutes for its features, then a study with a limit of 240 | Yes to both. They finish step 2. | Now |
-| Download more LIBERO tasks (about 0.6 GB each) | Yes, at least two more, one kept only for confirming wins | Step 3 |
+| A second place for the trained models and forecasts, 0.3 GB. The prepared pictures and features are another 6 GB. | An external drive or your own cloud storage. They are not on GitHub. | Now |
+| Download more LIBERO tasks (0.5 to 0.8 GB each, about 7 GB once prepared for both encoders) | Yes, at least two more, one kept only for confirming wins | Step 3 |
 | Approve each GPU run, or each campaign | Each campaign, with a fixed limit. Until you decide, every GPU run still needs your approval. | Step 4 |
+| Laptop or rented cloud GPU | The laptop for step 3. Its memory is enough, and a study takes about two hours. Look again before step 4, when a night needs many studies. | Step 4 |
 | Hosted or local model for the agents | Test both on one finished study with a planted error, then choose | Step 4 |
 
 ---
