@@ -3,7 +3,7 @@ import { MessagesSquare, Play } from "lucide-react";
 import { Obj, running, useApp } from "../../lib";
 import { ExportStudy } from "../controls";
 
-const PHASES: Obj = {
+export const PHASES: Obj = {
   Verify: "Rechecking the numbers",
   Analyze: "Engineer is writing the analysis",
   Challenge: "Supervisor is writing a challenge",
@@ -25,7 +25,7 @@ export function useReviews(): Obj[] {
 export const covers = (t: Obj | undefined, sha: string) =>
   t?.state === "COMPLETED" && t.research.verified?.manifest === sha;
 
-function Statement({
+export function Statement({
   who,
   did,
   children,
@@ -44,7 +44,7 @@ function Statement({
   );
 }
 
-function Exchange({ r }: { r: Obj }) {
+export function Exchange({ r }: { r: Obj }) {
   const n = r.negotiation;
   return (
     <ol className="world-exchange">

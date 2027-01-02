@@ -26,6 +26,10 @@ def control(engine, t, cmd, msg=""):
         if not t["active"]:
             t.update(resume=st, pause=False)
             engine.move(t, "PAUSED", "human")
+        elif t.get("research", {}).get("phase") == "Run" and t["id"] in engine.jobs:
+            # A training job can run for an hour. Stop it now and free the GPU. Resume
+            # continues from its last checkpoint.
+            engine.jobs[t["id"]].cancel()
     elif cmd == "resume" and st in ("PAUSED", "BUDGET_EXCEEDED"):
         if t["resume"] in (
             "PLANNING",

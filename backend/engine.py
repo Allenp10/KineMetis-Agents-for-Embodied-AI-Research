@@ -14,8 +14,10 @@ from . import (
     report,
     research,
     scheduler,
+    study,
     tools,
     world_review,
+    world_study,
 )
 from .lifecycle import DONE, STOP
 from .messages import Action, Plan, Review
@@ -65,9 +67,11 @@ class Engine:
                     if t["state"] in DONE:
                         t["active"] = False
                     self.s.put("task", t)
-            if (t["active"] or (t.get("benchmark") and t["state"] == "RUNNING")) and t[
-                "state"
-            ] not in DONE:
+            if study.recover(t):
+                self.s.log(t, "recovery", "interrupted", "KineMetis restarted")
+            elif (
+                t["active"] or (t.get("benchmark") and t["state"] == "RUNNING")
+            ) and t["state"] not in DONE:
                 t.update(
                     active=False,
                     gate="Uncertain operation. Inspect the workspace before retrying.",
@@ -142,6 +146,8 @@ class Engine:
         if mode in ("libero", "probe", "reach"):
             # These record their own spans after checking capacity and approval.
             return await self._step(t)
+        if t.get("research", {}).get("phase") == "Run":
+            return await self._step(t)
         kind = mode or t.get("research", {}).get("phase") or t["state"]
         with self.meter.track(t, kind):
             return await self._step(t)
@@ -158,6 +164,8 @@ class Engine:
                 await benchmarks.tick(self, t)
             elif t.get("research", {}).get("study") == world_review.STUDY:
                 await world_review.tick(self, t)
+            elif t.get("research", {}).get("study") == world_study.STUDY:
+                await world_study.tick(self, t)
             elif t.get("research"):
                 await research.tick(self, t)
             elif st == "CREATED":

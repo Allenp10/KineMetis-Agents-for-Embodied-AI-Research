@@ -3,7 +3,7 @@
 Runs in a Linux GPU environment and never imports `backend`. The plan is in
 [WORLD_MODELS_PLAN.md](../docs/WORLD_MODELS_PLAN.md) and measured results are in
 [PROGRESS.md](../PROGRESS.md). One world model and its shuffled-action control have been
-trained with three seeds each. There is no planner yet.
+trained with three seeds each. KineMetis can now run that study by itself. There is no planner yet.
 
 ## Pinned inputs
 
@@ -30,37 +30,72 @@ Packages are those of the LIBERO runner, plus `h5py` 3.16.0.
   than the movement it would measure.
 - **Test data.** `Demos` refuses to open the test split.
 
-## Commands
+## Run a study
+
+KineMetis runs the whole three-seed study from one request on the **World Models** page, the
+[command line or MCP](../docs/MCP_CLI.md#run-a-world-model-study). It checks the recordings, trains
+both models for each seed, scores them, rechecks every error with separate code and writes the
+forecasts. Then the engineer and supervisor review the result.
+
+Each step is one job that runs here through `run.sh` and `job.py`:
+
+- The controller writes a job file first. It holds the settings and the hash of this code, the
+  prepared data and every earlier output. A job refuses to run if any of them differ.
+- A study runs its own copy of this folder, made when its plan was approved.
+- Training saves its state eight times, so every 250 of 2,000 updates. If it is interrupted,
+  KineMetis resumes it from the last checkpoint that it recorded. On practice data, a resumed run
+  ends with exactly the same weights as an unbroken one.
+- Results go to `~/kinemetis-wm/studies/TASK_ID`. Set `KINEMETIS_WM` to use another folder.
+
+| Recordings | What they are | Needs |
+|---|---|---|
+| `table_center` | The prepared LIBERO demonstrations | GPU, prepared data, about three hours |
+| `practice` | Made up. The motion follows the actions, so real actions should win. | Processor only, about five minutes |
+| `practice_random` | Made up. The actions are random, so there should be no clear winner. | Processor only, about five minutes |
+
+Practice results only show that the machinery works. To set up that part alone, in Linux:
 
 ```bash
-python -m worldmodel.measure MODEL_FOLDER VIDEO
-python -m worldmodel.contract DEMOS.hdf5 TASK.bddl OUTPUT_FOLDER
-python -m worldmodel.replay DEMOS.hdf5 TASK.bddl --part 0 --parts 4
-python -m worldmodel.prepare render DEMOS.hdf5 OUTPUT_FOLDER --bddl TASK.bddl --part 0 --parts 2
-python -m worldmodel.prepare encode DEMOS.hdf5 OUTPUT_FOLDER --model MODEL_FOLDER
-python -m worldmodel.prepare check DEMOS.hdf5 OUTPUT_FOLDER --model MODEL_FOLDER
-python -m worldmodel.readout OUTPUT_FOLDER
-python -m worldmodel.verify OUTPUT_FOLDER
-python -m worldmodel.dynamics time OUTPUT_FOLDER --updates 200
-python -m worldmodel.dynamics train OUTPUT_FOLDER --arm real --seed 0
-python -m worldmodel.dynamics train OUTPUT_FOLDER --arm shuffled --seed 0
-python -m worldmodel.dynamics forecast OUTPUT_FOLDER --seed 0
-python -m worldmodel.verify OUTPUT_FOLDER --forecasts 0
-python -m worldmodel.seeds OUTPUT_FOLDER
-python -m worldmodel.verify OUTPUT_FOLDER --seeds
-python -m worldmodel.export camera DEMOS.hdf5 OUTPUT_FOLDER --bddl TASK.bddl
-python -m worldmodel.export build OUTPUT_FOLDER .local/world-models/table_center
-python -m pytest --noconftest tests/test_worldmodel.py
+python3.12 -m venv ~/kinemetis-wm/venv
+~/kinemetis-wm/venv/bin/python -m pip install --index-url https://download.pytorch.org/whl/cpu torch==2.15.0
+~/kinemetis-wm/venv/bin/python -m pip install -r worldmodel/requirements-practice.txt
 ```
 
-The last two commands save what the World Models page shows, in about seven minutes. They refuse
-to run unless the results passed the recheck, and unless the new forecasts match the scored ones.
-The page reads `.local/world-models/table_center`. Set `WORLD_MODELS_DIR` to use another folder.
+`python scripts/world_study_check.py` then proves the whole path with a real controller. It kills
+training and the controller halfway, changes a finished model, and checks a case where nothing
+should be found.
 
-**Start review** on that page runs the agent review in `backend/world_review.py`. The controller
-recomputes the moving-bowl errors and the decision from the saved paths without using any code from
-this folder, then the engineer and supervisor debate the result. Both are scripted for now.
+## Commands
 
-Each rendering process needs about 2.5 GB of memory. Encoding and training pause when the GPU reaches 85 C.
-Rendering and encoding skip finished files. Training saves every 250 updates and resumes from there.
-Each model took 20 to 35 minutes on an 8 GB RTX 3070 Ti Laptop, mostly cooling time.
+Run these from the project folder in Linux. `DATA` is the prepared folder.
+
+```bash
+sh worldmodel/run.sh worldmodel.measure MODEL_FOLDER VIDEO
+sh worldmodel/run.sh worldmodel.contract check DEMOS.hdf5 TASK.bddl DATA
+sh worldmodel/run.sh worldmodel.contract judge DATA/contract.json
+sh worldmodel/run.sh worldmodel.replay DEMOS.hdf5 TASK.bddl --part 0 --parts 4
+sh worldmodel/run.sh worldmodel.prepare render DEMOS.hdf5 DATA --bddl TASK.bddl --part 0 --parts 2
+sh worldmodel/run.sh worldmodel.prepare encode DEMOS.hdf5 DATA --model MODEL_FOLDER
+sh worldmodel/run.sh worldmodel.prepare check DEMOS.hdf5 DATA --model MODEL_FOLDER
+sh worldmodel/run.sh worldmodel.export camera DEMOS.hdf5 DATA --bddl TASK.bddl
+sh worldmodel/run.sh worldmodel.readout DATA
+sh worldmodel/run.sh worldmodel.verify DATA
+sh worldmodel/run.sh worldmodel.dynamics time DATA --updates 200
+sh worldmodel/run.sh worldmodel.verify DATA --results RESULTS
+sh worldmodel/run.sh worldmodel.export build table_center DATA RESULTS OUTPUT
+sh worldmodel/run.sh pytest -q --noconftest tests/test_worldmodel.py
+```
+
+A study on real recordings needs a robot data check that passed, so run `contract check` before it.
+The `verify --results` and `export build` commands work on any finished three-seed result. Studies
+run them by themselves.
+
+The World Models page first shows the saved result in `.local/world-models/table_center`. Set
+`WORLD_MODELS_DIR` to use another folder. **Show its forecasts** switches the page to a study.
+**Start review** has the engineer and supervisor debate the saved result. Before they speak, the
+controller recomputes the errors and the decision from the saved paths without using any scoring
+code from this folder. Both agents are scripted for now.
+
+Each rendering process needs about 2.5 GB of memory. Encoding and training pause when the GPU reaches
+85 C. Rendering and encoding skip finished files. Each full-size model took 20 to 35 minutes on an
+8 GB RTX 3070 Ti Laptop, mostly cooling time.

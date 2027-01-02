@@ -1,6 +1,10 @@
 """Robot data contract. Checks what the recorded numbers mean before any training.
 
-Needs the LIBERO simulator. Prints progress, writes contract.json and comparison images.
+    check   read recordings through the simulator, write contract.json and comparison images
+    judge   apply the limits below to a saved contract.json again, without the simulator
+
+Both exit with an error if a limit is broken. A study on real recordings will not start
+without a contract that passed for the same recordings.
 """
 
 import argparse
@@ -12,6 +16,7 @@ import av
 import numpy as np
 
 from worldmodel.data import Demos, best_shift, moving_windows, split_digest
+from worldmodel.prepare import sha256
 
 BOWL = "akita_black_bowl_1"
 HORIZONS = (1, 5, 10, 25)
@@ -138,13 +143,75 @@ def check_demo(replayer, demo, folder, name):
     }
 
 
+def judge(report):
+    """Everything that would make the training code misread these recordings."""
+    wrong = []
+    controller = report["controller"]
+    if report["control_hz"] != 20:
+        wrong.append("The robot was not controlled 20 times per second.")
+    if controller["type"] != "OSC_POSE" or controller["control_delta"] is not True:
+        wrong.append("Actions are not relative hand movements.")
+    if not report["demos"]:
+        wrong.append("No recording was checked.")
+    for name, demo in report["demos"].items():
+        errors = demo["arm_error_mm_by_shift"]
+        low, high = demo["action_range"]
+        for ok, text in (
+            (
+                demo["arm_recording_shift"] == 1 and errors["1"] < 1,
+                "arm readings are not one step after the saved states",
+            ),
+            (
+                demo["image_best"] == "same@t+1",
+                "images are not one step after the saved states, or are flipped",
+            ),
+            (
+                min(demo["action_to_motion_correlation"]) >= 0.8,
+                "the arm does not follow its actions on every axis",
+            ),
+            (-1 <= low and high <= 1, "actions are not scaled to -1 to 1"),
+            (
+                demo["gripper_values"] == [-1.0, 1.0],
+                "the gripper command is not open or close",
+            ),
+            (
+                demo["finger_change_when_positive_mm"] < 0
+                and demo["finger_change_when_negative_mm"] > 0,
+                "a positive gripper command does not close the fingers",
+            ),
+            (demo["bowl_lift_mm"] >= 50, "the bowl is not lifted"),
+            (
+                demo["moving_windows"]["10"][0] >= 20,
+                "the bowl hardly moves at the main horizon",
+            ),
+        ):
+            if not ok:
+                wrong.append(f"{name}: {text}.")
+    return wrong
+
+
+def settle(report, path):
+    report["failures"] = judge(report)
+    report["passed"] = not report["failures"]
+    path.write_text(json.dumps(report, indent=1))
+    print(json.dumps({k: report[k] for k in ("passed", "failures")}), flush=True)
+    raise SystemExit(not report["passed"])
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("file")
-    parser.add_argument("bddl")
-    parser.add_argument("output")
-    parser.add_argument("--demos", type=int, default=3)
+    stages = parser.add_subparsers(dest="stage", required=True)
+    one = stages.add_parser("check")
+    one.add_argument("file")
+    one.add_argument("bddl")
+    one.add_argument("output")
+    one.add_argument("--demos", type=int, default=3)
+    two = stages.add_parser("judge")
+    two.add_argument("contract")
     args = parser.parse_args()
+    if args.stage == "judge":
+        path = Path(args.contract)
+        settle(json.loads(path.read_text()), path)
     folder = Path(args.output)
     folder.mkdir(parents=True, exist_ok=True)
     demos = Demos(args.file)
@@ -153,6 +220,7 @@ def main():
     report = {
         "splits": {k: len(v) for k, v in demos.splits.items()},
         "split_digest": split_digest(demos.splits),
+        "demonstrations_sha256": sha256(args.file),
         "control_hz": settings.get("control_freq"),
         "controller": {
             k: controller.get(k)
@@ -166,8 +234,7 @@ def main():
         report["demos"][name] = check_demo(replayer, demos.load(name), folder, name)
         print(name, json.dumps(report["demos"][name]), flush=True)
     demos.close()
-    (folder / "contract.json").write_text(json.dumps(report, indent=1))
-    print("CONTRACT DATA WRITTEN", flush=True)
+    settle(report, folder / "contract.json")
 
 
 if __name__ == "__main__":

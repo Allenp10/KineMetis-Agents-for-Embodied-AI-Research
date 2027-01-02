@@ -25,25 +25,25 @@ A report counts as checked only if code outside the agents' control computed the
 | Research step | GridWorld | World models |
 |---|---|---|
 | Choose a question | Person | Person |
-| Design | Agents may reorder a fixed list of learning rates | Person. Settings are constants in `dynamics.py`. |
-| Train and score | Automatic | Scripts exist. Someone launches each one. |
-| Recheck | Automatic | Automatic in a review: the app recomputes the moving-bowl errors and the decision from the saved forecasts. Someone still launches `verify.py`, which checks the original scores. |
-| Debate and finding | Automatic, scripted replies by default | One click on the World Models page reviews a saved result, always with the debate. Scripted replies only. Training does not lead into it. |
+| Design | Agents may reorder a fixed list of learning rates | Person. The agents debate the plan before training and may only shorten it. The other settings are fixed in `datasets.py`. |
+| Train and score | Automatic | Automatic. It resumes from its checkpoint after an interruption. |
+| Recheck | Automatic | Automatic, twice. `verify.py` recomputes every score from the saved forecasts. Then the app recomputes the errors and the decision with its own code, before the debate and again before publishing. |
+| Debate and finding | Automatic, scripted replies by default | Automatic, always with the debate. Scripted replies only. |
 | Choose the next study | Missing. The suggestion is text that nothing reads. | Missing. The suggestion is text that nothing reads. |
 
 ### Should the orchestration change?
 
 **Keep the core: one controller, one database writer, two agent roles, and code that owns the scores.** More agents would not fix what is missing. Change these five things:
 
-1. **The engineer proposes and the supervisor challenges, before any GPU time is spent.** Today the supervisor writes the hypothesis and also gives the final approval, so it reviews its own question. The challenge comes only after training.
-2. **Agent choices must drive the run.** Today the hypothesis and the engineering plan are saved as text. The runner never reads them. Agents affect a GridWorld round only by choosing which approved rate goes next, or by stopping it.
-3. **One study contract.** General tasks, GridWorld rounds, the world-model review, the arm study, benchmarks and the seed queue each have their own path through the controller. A new study type should supply five things: allowed settings, jobs to run, a verifier, an outcome and a report. World models use it first. GridWorld follows once it works. The others stay as they are.
+1. **The engineer proposes and the supervisor challenges, before any GPU time is spent.** Today the supervisor writes the hypothesis and also gives the final approval, so it reviews its own question. The challenge comes only after training. **Done for world models.**
+2. **Agent choices must drive the run.** Today the hypothesis and the engineering plan are saved as text. The runner never reads them. Agents affect a GridWorld round only by choosing which approved rate goes next, or by stopping it. **Started for world models:** if the agents agree to shorten the training, the run is shorter. Step 2 adds the other choices.
+3. **One study contract.** General tasks, GridWorld rounds, the world-model review, the arm study, benchmarks and the seed queue each have their own path through the controller. A new study type should supply five things: allowed settings, jobs to run, a verifier, an outcome and a report. World models use it first. GridWorld follows once it works. The others stay as they are. **Done for world models**, in `study.py` and `world_study.py`.
 4. **A campaign above the study.** It holds the question, the limits, the list of every attempt and the stop rules. It is controller code, not a third agent.
-5. **Recovery without a person, where that is safe.** Today an interrupted run always waits for a human. A training job may resume by itself only from a saved checkpoint whose hash and settings match. Everything else keeps the current rule.
+5. **Recovery without a person, where that is safe.** Today an interrupted run always waits for a human. A training job may resume by itself only from a saved checkpoint whose hash and settings match. Everything else keeps the current rule. **Done for world models**, at most three times per job.
 
 ### MCP server and CLI
 
-Checked on 1 January 2027 on Linux, with a live controller and scripted agents.
+Checked on 1 January 2027 on Linux, with a live controller and scripted agents. The problems listed below were found in that check.
 
 | | Works when exercised | Used today |
 |---|---|---|
@@ -52,10 +52,10 @@ Checked on 1 January 2027 on Linux, with a live controller and scripted agents.
 
 Problems found:
 
-- **A study started over MCP skips the debate.** So does the CLI, unless `--negotiate` is given. The dashboard turns it on by default.
-- **Neither can start a world-model review.** That takes the dashboard. Both can read a finished one, but only its average lead, the spread between training runs and whether the debate was accepted. Nothing can run a whole world-model study yet.
-- **MCP returns scores but not the report or the reasoning,** so another assistant cannot explain a finding.
-- **A stopped controller gives a vague "Request unavailable" message,** in both.
+- **A GridWorld study started over MCP skips the debate.** So does the CLI, unless `--negotiate` is given. The dashboard turns it on by default. World-model studies always have it, however they start. GridWorld is open.
+- **Neither could start a world-model study.** Fixed. Both can start one and follow its jobs, GPU time and progress. Reviewing the saved result again still takes the dashboard.
+- **MCP returned scores but no explanation.** Fixed for world models: both now return the finding in one sentence, the outcome, the 95% range and whether the data is made up. That sentence is written by the controller. Agent statements stay out.
+- **A stopped controller gave a vague message.** Fixed in both.
 
 The agents should stay off MCP. They run inside the controller, where permissions and budgets are checked. MCP is for outside assistants that watch or start a campaign.
 
@@ -71,24 +71,38 @@ The agents should stay off MCP. They run inside the controller, where permission
 
 Each step starts only when the one before it is done.
 
+### Step 1 status (1 January 2027)
+
+Built, and proved on made-up data with real training and a real controller. Details are in [PROGRESS.md](../PROGRESS.md). **One part is left: reproducing the three-seed result.** It needs about three hours of GPU time and the operator's approval.
+
+**Rule for that run, fixed before it starts.** It uses seeds 0, 1 and 2 and 2,000 updates, the same as the original. The random draws are the same too, so only rounding on the GPU should differ. Step 1 is done if all of these hold:
+
+1. One request leads to a saved finding. An interruption is fine if the study handles it by its own rules.
+2. The outcome is the same: the real-action model wins in every seed and the 95% range of the lead excludes zero.
+3. Each of the six bowl errors at 10 steps is within 1.0 mm of the original (11.03, 11.27 and 10.81 mm with real actions, 15.02, 16.32 and 15.40 mm with shuffled ones).
+4. The average lead is within 0.5 mm of the original 4.55 mm.
+
+If 3 or 4 fails, the result is reported as it is and the cause is found before step 2.
+
 ### Known gaps
 
 | Gap | Why it matters | Fix in |
 |---|---|---|
-| The world-model tests need `numpy`, so they are skipped on Windows and in GitHub checks. Lint there also leaves out `worldmodel/`. GitHub checks now run on this work because it is on `main`, but they still miss both. | Broken research code can look fine | Step 1 |
-| Neither `verify.py` nor the app's own recheck recomputes arm, still-bowl or feature errors | Agents may only cite checked numbers | Step 1 |
-| `contract.py` saves the robot data checks but does not pass or fail them | A new task could be trained on misread data | Step 1 |
-| Weights, features and forecasts exist only on one laptop | Losing the drive loses the evidence | Step 1 |
+| Weights, features and forecasts exist only on one laptop | Losing the drive loses the evidence | Step 1, once you choose a second place |
 | **The bowl reader is the limit.** At 10 steps the model is wrong by about 11.0 mm, and the reader is wrong by 10.0 mm even on the true future image. | Only about 1 mm is left for a better model to show. DINOv2 against V-JEPA 2 could look like a tie, or measure the reader instead. | Before the step 2 comparison |
 | Eight validation recordings of one task | Enough for the large effect found so far, too few for many small ones | Step 3 |
 | Scripted agents cannot think of anything | The loop would run, but not do research | Step 4 |
 | The laptop overheats. Six models took about 2 hours 40 minutes. | Roughly three studies of that size in a night | Step 4 limits |
 | An agent model and training cannot share the 8 GB GPU | They must take turns, or the agents use a hosted model | Step 4 |
 
+Closed in step 1: GitHub's checks now lint and test the research code and run three practice studies. `verify.py` recomputes every reported error, including arm, still-bowl and feature errors. The robot data check passes or fails, and a study on real recordings refuses to start training without a pass.
+
 ### Decisions for you
 
 | Decision | Recommendation | Needed by |
 |---|---|---|
+| Reproduce the three-seed result through the app | Yes, with a limit of 190 GPU minutes. It finishes step 1. | Now |
+| A second place for the trained models, features and forecasts, about 3 GB | An external drive or your own cloud storage. They are too large for GitHub. | Soon |
 | How to get around the reader limit | Make 25 steps the main measure for the encoder comparison and try a better reader, both fixed before any DINOv2 score exists | Step 2 |
 | Download DINOv2 (1.2 GB) and more LIBERO tasks (about 0.6 GB each) | Yes, at least two more tasks, one kept only for confirming wins | Steps 2 and 3 |
 | Approve each GPU run, or each campaign | Each campaign, with a fixed limit. Until you decide, every GPU run still needs your approval. | Step 4 |

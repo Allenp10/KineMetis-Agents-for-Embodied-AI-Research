@@ -270,3 +270,299 @@ def test_exported_positions_and_camera_projection():
     }
     spots = export.project([[0, 0, 0], [0.5, 0, 0], [0, 0.5, 0]], camera)
     assert np.allclose(spots, [[100, 100], [150, 100], [100, 50]])
+
+
+@pytest.fixture(scope="module")
+def practice(tmp_path_factory):
+    """The made-up dataset, and a network small enough to train in seconds."""
+    torch = pytest.importorskip("torch")
+    from worldmodel import datasets, dynamics, synthetic
+
+    torch.set_num_threads(2)
+    root = tmp_path_factory.mktemp("practice")
+    synthetic.write(root, "practice")
+    scale = datasets.Scale(
+        size=16, layers=1, heads=2, dropout=0.1, batch=4, reader_updates=20
+    )
+    return root, dynamics.Data(root, "cpu"), scale
+
+
+def fit(practice, folder, resume=None, identity="same settings", stop=None, arm="real"):
+    """Train for 16 updates. `stop` breaks the run after that checkpoint, like a crash."""
+    from worldmodel import dynamics
+
+    _, data, scale = practice
+    said = []
+
+    def tell(kind, **values):
+        said.append((kind, values))
+        if kind == "checkpoint" and values["step"] == stop:
+            raise KeyboardInterrupt
+
+    try:
+        dynamics.train(data, folder, arm, 0, 16, scale, identity, resume, tell)
+    except KeyboardInterrupt:
+        pass
+    return [values for kind, values in said if kind == "checkpoint"]
+
+
+def weights(path):
+    import torch
+
+    return torch.load(path, weights_only=True)["model"]
+
+
+def test_resumed_training_gives_the_same_weights(practice, tmp_path):
+    import torch
+
+    whole, broken = tmp_path / "whole", tmp_path / "broken"
+    fit(practice, whole)
+    saved = fit(practice, broken, stop=8)
+    assert not (broken / "real-0.pt").exists()
+    after = fit(practice, broken, resume=saved[-1])
+    assert saved[-1]["step"] == 8 and after[0]["step"] == 10
+    first, second = weights(whole / "real-0.pt"), weights(broken / "real-0.pt")
+    assert first.keys() == second.keys()
+    assert all(torch.equal(first[k], second[k]) for k in first)
+    # Only the newest two checkpoints are kept.
+    assert len(list((broken / "real-0").glob("*.pt"))) == 2
+
+
+def test_a_checkpoint_is_used_only_if_hash_and_settings_match(practice, tmp_path):
+    from worldmodel.prepare import Changed, sha256
+
+    saved = fit(practice, tmp_path, stop=4)[-1]
+    with pytest.raises(Changed):
+        fit(practice, tmp_path, resume=saved, identity="other settings")
+    with pytest.raises(Changed):
+        fit(practice, tmp_path, resume=saved | {"sha256": "0" * 64})
+    file = tmp_path / "real-0" / "4.pt"
+    with pytest.raises(Changed):
+        fit(practice, tmp_path, resume={"step": 2, "sha256": sha256(file)})
+    file.write_bytes(file.read_bytes() + b"x")
+    with pytest.raises(Changed):
+        fit(practice, tmp_path, resume=saved)
+    assert not (tmp_path / "real-0.pt").exists()
+
+
+def test_both_arms_start_from_the_same_weights(practice):
+    import torch
+
+    from worldmodel import dynamics
+
+    _, data, scale = practice
+    one, two, other = (dynamics.build(data, s, 16, scale)[0] for s in (3, 3, 4))
+    pairs = list(zip(one.parameters(), two.parameters(), strict=True))
+    assert all(torch.equal(a, b) for a, b in pairs)
+    assert not torch.equal(one.place, other.place)
+
+
+def test_invalid_numbers_stop_training(practice, tmp_path, monkeypatch):
+    from worldmodel import dynamics
+    from worldmodel.prepare import Diverged
+
+    monkeypatch.setattr(dynamics, "feature_error", lambda *_: float("nan"))
+    with pytest.raises(Diverged):
+        fit(practice, tmp_path)
+    assert not (tmp_path / "real-0.pt").exists()
+
+
+def test_changed_recordings_are_refused(tmp_path):
+    pytest.importorskip("torch")
+    from worldmodel import dynamics, synthetic
+    from worldmodel.prepare import Changed
+
+    synthetic.write(tmp_path, "practice_random")
+    file = sorted((tmp_path / "features").iterdir())[0]
+    raw = bytearray(file.read_bytes())
+    raw[-1] ^= 1
+    file.write_bytes(raw)
+    with pytest.raises(Changed):
+        dynamics.Data(tmp_path, "cpu")
+
+
+def test_practice_data_is_repeatable_and_never_writes_the_test_split(
+    practice, tmp_path
+):
+    import json
+
+    from worldmodel import synthetic
+
+    root, data_, _ = practice
+    synthetic.write(tmp_path, "practice")
+    first, second = (
+        json.loads((p / "manifest.json").read_text()) for p in (root, tmp_path)
+    )
+    assert first == second
+    sealed = data.split_demos([f"demo_{i}" for i in range(34)])["test"]
+    assert not set(sealed) & set(first["demos"])
+    written = {p.stem for p in (root / "features").iterdir()}
+    assert written == set(first["demos"]) and len(data_.lengths["validation"]) == 5
+    # Every step of a moving bowl is clearly above the 5 mm that counts as moving.
+    for name in first["demos"]:
+        with np.load(root / "frames" / f"{name}.npz") as saved:
+            steps = np.linalg.norm(np.diff(saved["bowl"], axis=0), axis=1)
+        assert ((steps < 1e-12) | (steps > 0.008)).all() and (steps > 0).any()
+
+
+def test_practice_actions_explain_the_motion_only_when_they_should(practice, tmp_path):
+    from worldmodel import synthetic
+
+    synthetic.write(tmp_path, "practice_random")
+    fits = []
+    for root in (practice[0], tmp_path):
+        made, told = [], []
+        for file in sorted((root / "frames").iterdir()):
+            with np.load(file) as saved:
+                made.append(np.diff(saved["arm"], axis=0))
+                told.append(saved["actions"][:-1, :3])
+        made, told = np.concatenate(made), np.concatenate(told)
+        fits.append(abs(np.corrcoef(made.ravel(), told.ravel())[0, 1]))
+    assert fits[0] > 0.99 and fits[1] < 0.05
+
+
+@pytest.fixture(scope="module")
+def result(practice, tmp_path_factory):
+    """One finished three-seed result on practice data. It is checked, not judged."""
+    from worldmodel import dynamics, seeds
+
+    _, data, scale = practice
+    folder = tmp_path_factory.mktemp("result")
+
+    def quiet(*_, **__):
+        pass
+
+    for seed in range(3):
+        for arm in dynamics.ARMS:
+            dynamics.train(data, folder, arm, seed, 8, scale, "x", None, quiet)
+        dynamics.forecast(data, folder, seed, scale, quiet)
+    seeds.combine_runs(folder, [0, 1, 2])
+    return folder
+
+
+def test_separate_code_confirms_an_untouched_result(practice, result):
+    from worldmodel import verify
+
+    assert verify.check_result(practice[0], result, [0, 1, 2], 2) == []
+    assert (result / "seeds-checked.json").exists()
+
+
+@pytest.mark.parametrize("part", ["bowl_moving", "bowl_still", "arm"])
+@pytest.mark.parametrize(
+    "key", ["real_mm", "stays_still_mm", "mean_difference_mm", "windows"]
+)
+def test_separate_code_finds_one_wrong_number(practice, result, tmp_path, part, key):
+    import json
+    import shutil
+
+    from worldmodel import verify
+
+    folder = tmp_path / "copy"
+    shutil.copytree(result, folder)
+    report = json.loads((folder / "seeds.json").read_text())
+    block = report["horizons"]["25"][part]
+    if isinstance(block[key], list):
+        block[key][2] += 0.02
+    else:
+        block[key] += 0.02 if key != "windows" else 1
+    (folder / "seeds.json").write_text(json.dumps(report))
+    wrong = verify.check_seeds(practice[0], folder)
+    assert len(wrong) == 1 and wrong[0][:3] == [25, part, key]
+
+
+def test_separate_code_notices_other_weights(practice, result, tmp_path):
+    """Forecasts must come from the saved models, not only add up."""
+    import shutil
+
+    from worldmodel import verify
+
+    folder = tmp_path / "copy"
+    shutil.copytree(result, folder)
+    shutil.copy(folder / "real-1.pt", folder / "real-0.pt")
+    wrong, _ = verify.check_features(practice[0], folder, [0, 1, 2], 2)
+    assert wrong and {w[0] for w in wrong} == {0}
+    assert "shuffled" not in {w[1] for w in wrong}
+
+
+def test_wrong_decision_or_interval_is_found(practice, result, tmp_path):
+    import json
+    import shutil
+
+    from worldmodel import verify
+
+    folder = tmp_path / "copy"
+    shutil.copytree(result, folder)
+    original = json.loads((folder / "seeds.json").read_text())
+
+    def check(change):
+        report = json.loads(json.dumps(original))
+        change(report)
+        (folder / "seeds.json").write_text(json.dumps(report))
+        return verify.check_seeds(practice[0], folder)
+
+    def flip(report):
+        report["uses_actions_across_seeds"] = not report["uses_actions_across_seeds"]
+
+    def narrow(report):
+        block = report["horizons"]["5"]["arm"]
+        block["interval_over_demonstrations"] = [block["mean_difference_mm"]] * 2
+
+    assert [w[0] for w in check(flip)] == ["decision"]
+    assert [w[:3] for w in check(narrow)] == [[5, "arm", "interval"]]
+
+
+def test_intervals_are_compared_by_how_often_they_are_passed():
+    from worldmodel import verify
+
+    drawn = [v / 100 for v in range(1000)]
+    assert verify.plausible(drawn, 0.25, 0.025) and verify.plausible(drawn, 9.75, 0.975)
+    assert not verify.plausible(drawn, 0.6, 0.025)
+    assert not verify.plausible(drawn, 9.4, 0.975)
+    # Few recordings give few distinct values. Every value between two of them is as good.
+    lumpy = [0.0] * 25 + [5.0] * 975
+    assert verify.plausible(lumpy, 2.0, 0.025) and verify.plausible(lumpy, 0.0, 0.025)
+
+
+def good_contract():
+    demo = {
+        "arm_recording_shift": 1,
+        "arm_error_mm_by_shift": {"0": 7.4, "1": 0.3},
+        "action_range": [-1.0, 1.0],
+        "image_best": "same@t+1",
+        "action_to_motion_correlation": [0.9, 0.95, 0.96],
+        "gripper_values": [-1.0, 1.0],
+        "finger_change_when_positive_mm": -60,
+        "finger_change_when_negative_mm": 15,
+        "bowl_lift_mm": 90,
+        "moving_windows": {"10": [60, 100]},
+    }
+    return {
+        "controller": {"type": "OSC_POSE", "control_delta": True},
+        "control_hz": 20,
+        "demos": {"demo_0": demo},
+    }
+
+
+@pytest.mark.parametrize(
+    "where,value,text",
+    [
+        ("arm_recording_shift", 0, "one step after"),
+        ("image_best", "flip_vertical@t+1", "flipped"),
+        ("action_to_motion_correlation", [0.9, -0.9, 0.9], "follow its actions"),
+        ("action_range", [-3.0, 1.0], "scaled"),
+        ("finger_change_when_positive_mm", 60, "close the fingers"),
+        ("bowl_lift_mm", 2, "lifted"),
+        ("moving_windows", {"10": [3, 100]}, "hardly moves"),
+    ],
+)
+def test_robot_data_checks_pass_or_fail(where, value, text):
+    pytest.importorskip("av")
+    from worldmodel import contract
+
+    good = good_contract()
+    assert contract.judge(good) == []
+    good["demos"]["demo_0"][where] = value
+    wrong = contract.judge(good)
+    assert len(wrong) == 1 and text in wrong[0]
+    assert contract.judge(good_contract() | {"demos": {}})
+    assert contract.judge(good_contract() | {"control_hz": 10})

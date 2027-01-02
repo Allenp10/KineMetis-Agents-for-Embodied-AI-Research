@@ -1,8 +1,7 @@
 """Action-conditioned world model in V-JEPA 2 feature space, and its shuffled-action control.
 
-    time      short sustained run that saves nothing, to estimate training time with cooling
-    train     one model; resumes from its last checkpoint
-    forecast  roll both models out on validation demonstrations and score them
+`worldmodel.job` trains and forecasts with the functions here when a study runs. The command
+line only offers `time`, a short sustained run that saves nothing and measures training speed.
 
 Rules fixed before the first run:
 - Both arms share initial weights, batches, dropout draws and update count. The control gets
@@ -15,6 +14,7 @@ Rules fixed before the first run:
 
 import argparse
 import json
+import math
 import time
 from pathlib import Path
 
@@ -23,15 +23,14 @@ import torch
 from torch import nn
 
 from worldmodel.data import moving_windows
+from worldmodel.datasets import Scale
 from worldmodel.encoders import pool
-from worldmodel.prepare import cool, finish, sha256
+from worldmodel.prepare import Changed, Diverged, checked, cool, finish, sha256
 from worldmodel.readout import fit_reader, interval, read, rmse_mm
 
 HISTORY = 3
 ROLLOUT = 10
 HORIZONS = (1, 5, 10, 25)
-BATCH = 32
-RATE = 3e-4
 ARMS = ("real", "shuffled")
 READERS = (0, 1, 2)
 
@@ -39,7 +38,16 @@ READERS = (0, 1, 2)
 class Dynamics(nn.Module):
     """Predicts the change from the newest frame, given three frames and their actions."""
 
-    def __init__(self, width=1024, size=256, layers=4, heads=8, cells=64, actions=7):
+    def __init__(
+        self,
+        width=1024,
+        size=256,
+        layers=4,
+        heads=8,
+        cells=64,
+        actions=7,
+        dropout=0.1,
+    ):
         super().__init__()
         self.inputs = nn.Linear(width, size)
         self.place = nn.Parameter(torch.randn(cells, size) * 0.02)
@@ -49,7 +57,13 @@ class Dynamics(nn.Module):
         )
         self.blocks = nn.ModuleList(
             nn.TransformerEncoderLayer(
-                size, heads, 4 * size, 0.1, "gelu", batch_first=True, norm_first=True
+                size,
+                heads,
+                4 * size,
+                dropout,
+                "gelu",
+                batch_first=True,
+                norm_first=True,
             )
             for _ in range(layers)
         )
@@ -92,17 +106,18 @@ def span(rows, first, last):
     return rows[:, None] + torch.arange(first, last, device=rows.device)
 
 
-def batch_rows(pool_rows, seed, step):
+def batch_rows(pool_rows, seed, step, size=32):
     """Windows and donor windows for one update. Identical for both arms."""
     draw = torch.Generator().manual_seed(seed * 1_000_003 + step)
-    pick = torch.randint(len(pool_rows), (2, BATCH), generator=draw)
+    pick = torch.randint(len(pool_rows), (2, size), generator=draw)
     return pool_rows[pick[0]], pool_rows[pick[1]]
 
 
 class Data:
-    """8x8 features in GPU memory, scaled with training statistics only."""
+    """8x8 features in device memory, scaled with training statistics only."""
 
-    def __init__(self, root):
+    def __init__(self, root, device="cuda"):
+        self.device = torch.device(device)
         demos = json.loads((root / "manifest.json").read_text())["demos"]
         tokens, actions, arm, bowl, self.names, self.lengths = [], [], [], [], [], {}
         for split in ("train", "validation"):
@@ -110,9 +125,11 @@ class Data:
             for name, record in demos.items():
                 if record["split"] != split:
                     continue
-                features = torch.from_numpy(np.load(root / "features" / f"{name}.npy"))
-                tokens.append(pool(features.float(), 8).half())
-                with np.load(root / "frames" / f"{name}.npz") as saved:
+                file = root / "features" / f"{name}.npy"
+                features = np.load(checked(file, record["features_sha256"]))
+                tokens.append(pool(torch.from_numpy(features).float(), 8).half())
+                file = root / "frames" / f"{name}.npz"
+                with np.load(checked(file, record["frames_sha256"])) as saved:
                     actions.append(saved["actions"])
                     arm.append(saved["arm"])
                     bowl.append(saved["bowl"])
@@ -121,39 +138,61 @@ class Data:
         if sum(len(v) for v in self.lengths.values()) != len(demos):
             raise ValueError("Only training and validation demonstrations may be used.")
         self.count = sum(self.lengths["train"])
-        self.tokens = torch.cat(tokens).cuda()
+        self.tokens = torch.cat(tokens).to(self.device)
         known = self.tokens[: self.count].float()
         mean, scale = known.mean((0, 1)), known.std((0, 1))
         del known
         for part in self.tokens.split(256):
             part.copy_((part.float() - mean) / scale)
         moves = torch.from_numpy(np.concatenate(actions)).float()
-        middle, spread = moves[: self.count].mean(0), moves[: self.count].std(0)
-        self.actions = ((moves - middle) / spread).cuda()
-        self.action_scaling = middle.cuda(), spread.cuda()
+        middle = moves[: self.count].mean(0)
+        # An action that never changes would otherwise divide by zero.
+        spread = moves[: self.count].std(0).clamp(min=1e-6)
+        self.actions = ((moves - middle) / spread).to(self.device)
+        self.action_scaling = middle.to(self.device), spread.to(self.device)
         self.positions = np.hstack([np.concatenate(arm), np.concatenate(bowl)])
 
 
-def build(seed, updates):
+def mixed(device):
+    """Half precision on a GPU only. Small CPU runs stay exact and repeatable."""
+    return torch.autocast(device.type, torch.bfloat16, enabled=device.type == "cuda")
+
+
+def rest(device, tell=lambda *_, **__: None):
+    """Let a hot GPU cool down. Returns the seconds waited."""
+    if device.type != "cuda":
+        return 0
+    return cool(note=lambda now: tell("cooling", gpu_c=now))[1]
+
+
+def network(data, scale):
+    width = data.tokens.shape[-1]
+    model = Dynamics(
+        width, scale.size, scale.layers, scale.heads, dropout=scale.dropout
+    )
+    return model.to(data.device)
+
+
+def build(data, seed, updates, scale):
     torch.manual_seed(seed)
-    model = Dynamics().cuda()
-    optimiser = torch.optim.AdamW(model.parameters(), lr=RATE, weight_decay=0.05)
+    model = network(data, scale)
+    optimiser = torch.optim.AdamW(model.parameters(), lr=scale.rate, weight_decay=0.05)
     schedule = torch.optim.lr_scheduler.OneCycleLR(
-        optimiser, RATE, total_steps=updates, pct_start=0.1
+        optimiser, scale.rate, total_steps=updates, pct_start=0.1
     )
     return model, optimiser, schedule
 
 
-def update(model, optimiser, schedule, data, rows, arm, seed, step):
-    chosen, donors = batch_rows(rows, seed, step)
-    chosen = chosen.cuda()
-    source = chosen if arm == "real" else donors.cuda()
+def update(model, optimiser, schedule, data, rows, arm, seed, step, size=32):
+    chosen, donors = batch_rows(rows, seed, step, size)
+    chosen = chosen.to(data.device)
+    source = chosen if arm == "real" else donors.to(data.device)
     actions = data.actions[span(source, 1 - HISTORY, ROLLOUT)]
     seen = data.tokens[span(chosen, 1 - HISTORY, 1)].float()
     future = data.tokens[span(chosen, 1, ROLLOUT + 1)].float()
     # Set every step, so a resumed run draws the same dropout as an unbroken one.
     torch.manual_seed(seed * 1_000_003 + step)
-    with torch.autocast("cuda", dtype=torch.bfloat16):
+    with mixed(data.device):
         made = torch.stack(list(rollout(model, seen, actions, ROLLOUT)), dim=1)
     loss = nn.functional.mse_loss(made.float(), future)
     optimiser.zero_grad()
@@ -170,11 +209,11 @@ def feature_error(model, data, rows, every=7):
     """Ten-step feature error on a fixed sample, for the log only."""
     model.eval()
     total = 0.0
-    sample = rows[::every].cuda()
+    sample = rows[::every].to(data.device)
     for part in sample.split(64):
         seen = data.tokens[span(part, 1 - HISTORY, 1)].float()
         actions = data.actions[span(part, 1 - HISTORY, ROLLOUT)]
-        with torch.autocast("cuda", dtype=torch.bfloat16):
+        with mixed(data.device):
             *_, last = rollout(model, seen, actions, ROLLOUT)
         total += (
             ((last.float() - data.tokens[part + ROLLOUT].float()) ** 2)
@@ -187,13 +226,13 @@ def feature_error(model, data, rows, every=7):
 
 def clock(args, data):
     rows = starts(data.lengths["train"], ROLLOUT)
-    model, optimiser, schedule = build(args.seed, args.updates)
+    model, optimiser, schedule = build(data, args.seed, args.updates, Scale())
     model.train()
     begun, paused, busy = time.perf_counter(), 0, 0.0
     for step in range(args.updates):
         if step % 25 == 0:
             torch.cuda.synchronize()
-            paused += cool()[1]
+            paused += rest(data.device)
             mark = time.perf_counter()
         update(model, optimiser, schedule, data, rows, "real", args.seed, step)
         if step % 25 == 24:
@@ -215,36 +254,57 @@ def clock(args, data):
     )
 
 
-def train(args, data, folder):
-    path, half = (
-        folder / f"{args.arm}-{args.seed}.pt",
-        folder / f"{args.arm}-{args.seed}.tmp.pt",
-    )
-    if path.exists():
-        print(f"{args.arm}: already trained")
-        return
+def train(data, folder, arm, seed, updates, scale, identity, resume, tell):
+    """Train one model and return its file.
+
+    identity names everything that decides the result. A checkpoint is used only if the
+    caller recorded its hash and it carries the same identity. The newest two are kept,
+    because the caller may stop before it has recorded the newest one.
+    """
+    path, steps = folder / f"{arm}-{seed}.pt", folder / f"{arm}-{seed}"
+    steps.mkdir(parents=True, exist_ok=True)
     rows = starts(data.lengths["train"], ROLLOUT)
     held = starts(data.lengths["validation"], ROLLOUT) + data.count
-    model, optimiser, schedule = build(args.seed, args.updates)
+    model, optimiser, schedule = build(data, seed, updates, scale)
     first, log = 0, []
-    if half.exists():
-        state = torch.load(half, map_location="cuda", weights_only=True)
-        if state["updates"] != args.updates:
-            raise SystemExit("The saved checkpoint used a different number of updates.")
+
+    def save(step):
+        target = steps / f"{step}.pt"
+        state = {
+            "model": model.state_dict(),
+            "optimiser": optimiser.state_dict(),
+            "schedule": schedule.state_dict(),
+            "step": step,
+            "identity": identity,
+            "log": log,
+        }
+        finish(target, lambda part: torch.save(state, part))
+        tell("checkpoint", step=step, sha256=sha256(target))
+        for old in sorted(int(p.stem) for p in steps.glob("[0-9]*.pt"))[:-2]:
+            (steps / f"{old}.pt").unlink()
+
+    if resume:
+        file = checked(steps / f"{resume['step']}.pt", resume["sha256"])
+        state = torch.load(file, map_location=data.device, weights_only=True)
+        if state["identity"] != identity or state["step"] != resume["step"]:
+            raise Changed("The checkpoint belongs to other settings.")
         model.load_state_dict(state["model"])
         optimiser.load_state_dict(state["optimiser"])
         schedule.load_state_dict(state["schedule"])
         first, log = state["step"], state["log"]
-        print(f"{args.arm}: resuming at {first}", flush=True)
+    else:
+        # Saved before any training, so an early stop can also be resumed.
+        save(0)
     model.train()
-    losses = []
-    for step in range(first, args.updates):
+    losses, every = [], max(1, updates // 8)
+    for step in range(first, updates):
         if step % 25 == 0:
-            cool()
+            rest(data.device, tell)
+            tell("progress", step=step, steps=updates)
         losses.append(
-            update(model, optimiser, schedule, data, rows, args.arm, args.seed, step)
+            update(model, optimiser, schedule, data, rows, arm, seed, step, scale.batch)
         )
-        if (step + 1) % 250 == 0 or step + 1 == args.updates:
+        if (step + 1) % every == 0 or step + 1 == updates:
             log.append(
                 {
                     "step": step + 1,
@@ -253,19 +313,12 @@ def train(args, data, folder):
                 }
             )
             losses = []
-            print(args.arm, json.dumps(log[-1]), flush=True)
-            state = {
-                "model": model.state_dict(),
-                "optimiser": optimiser.state_dict(),
-                "schedule": schedule.state_dict(),
-                "step": step + 1,
-                "updates": args.updates,
-                "log": log,
-            }
-            finish(half, lambda target, state=state: torch.save(state, target))
-    final = {"model": model.state_dict(), "updates": args.updates, "log": log}
-    finish(path, lambda target: torch.save(final, target))
-    half.unlink()
+            if not all(map(math.isfinite, log[-1].values())):
+                raise Diverged
+            save(step + 1)
+    final = {"model": model.state_dict(), "identity": identity, "log": log}
+    finish(path, lambda part: torch.save(final, part))
+    return path
 
 
 @torch.inference_mode()
@@ -273,14 +326,14 @@ def predict(model, readers, data, rows, actions_from, centre, spread):
     """Positions read from predicted frames, and feature error, at each horizon."""
     ends = torch.tensor(
         np.cumsum(data.lengths["train"] + data.lengths["validation"])
-    ).cuda()
+    ).to(data.device)
     longest = max(HORIZONS)
     places = {h: np.full((len(rows), 6), np.nan) for h in HORIZONS}
     errors = {h: np.full(len(rows), np.nan) for h in HORIZONS}
     for begin in range(0, len(rows), 64):
         part, source = (
-            rows[begin : begin + 64].cuda(),
-            actions_from[begin : begin + 64].cuda(),
+            rows[begin : begin + 64].to(data.device),
+            actions_from[begin : begin + 64].to(data.device),
         )
         room = ends[torch.searchsorted(ends, part, right=True)] - 1 - part
         seen = data.tokens[span(part, 1 - HISTORY, 1)].float()
@@ -288,7 +341,7 @@ def predict(model, readers, data, rows, actions_from, centre, spread):
         actions = data.actions[
             span(source, 1 - HISTORY, longest).clamp(max=len(data.tokens) - 1)
         ]
-        with torch.autocast("cuda", dtype=torch.bfloat16):
+        with mixed(data.device):
             made = list(rollout(model, seen, actions, longest))
         for h in HORIZONS:
             keep = (room >= h).cpu().numpy()
@@ -304,14 +357,35 @@ def predict(model, readers, data, rows, actions_from, centre, spread):
     return places, errors
 
 
-def forecast(args, data, folder):
-    truth = torch.from_numpy(data.positions).cuda()
+@torch.inference_mode()
+def unchanged(data, rows, horizon):
+    """Feature error of predicting no change, for every row with a frame that far ahead."""
+    gaps = np.full(len(rows), np.nan)
+    usable = (rows + horizon < len(data.tokens)).nonzero().flatten()
+    for part in usable.split(256):
+        now = rows[part].to(data.device)
+        gap = (data.tokens[now].float() - data.tokens[now + horizon].float()) ** 2
+        gaps[part.numpy()] = gap.mean((1, 2)).cpu().numpy()
+    return gaps
+
+
+def fit_readers(data, scale, tell=lambda *_, **__: None):
+    """The three position readers, and the scaling that turns their output into metres."""
+    truth = torch.from_numpy(data.positions).to(data.device)
     centre, spread = truth[: data.count].mean(0), truth[: data.count].std(0)
     scaled, known = ((truth - centre) / spread).float(), torch.arange(data.count)
     readers = []
     for seed in READERS:
-        cool()
-        readers.append(fit_reader(data.tokens, scaled, known, seed))
+        rest(data.device, tell)
+        readers.append(
+            fit_reader(data.tokens, scaled, known, seed, scale.reader_updates)
+        )
+    return readers, centre, spread
+
+
+def forecast(data, folder, seed, scale, tell):
+    """Score both models on validation windows. Returns the two files it writes."""
+    readers, centre, spread = fit_readers(data, scale, tell)
     rows = starts(data.lengths["validation"], 1) + data.count
     donors = rows.roll(len(rows) // 2 + 1)
     saved = {
@@ -324,38 +398,28 @@ def forecast(args, data, folder):
     )
     now = torch.stack([read(r, data.tokens) for r in readers]).mean(0).double()
     saved["reader"] = (now * spread + centre).cpu().numpy()
-    features, hashes, logs = {}, {}, {}
+    hashes, logs = {}, {}
     for arm in ARMS:
-        cool()
-        path = folder / f"{arm}-{args.seed}.pt"
-        state = torch.load(path, map_location="cuda", weights_only=True)
-        hashes[arm], logs[arm] = sha256(path), state["log"]
-        model = Dynamics().cuda()
+        rest(data.device, tell)
+        path = folder / f"{arm}-{seed}.pt"
+        hashes[arm] = sha256(path)
+        state = torch.load(path, map_location=data.device, weights_only=True)
+        logs[arm] = state["log"]
+        model = network(data, scale)
         model.load_state_dict(state["model"])
         model.eval()
         runs = {arm: rows}
         if arm == "real":
             runs["real_wrong_actions"] = donors
         for label, source in runs.items():
-            places, features[label] = predict(
-                model, readers, data, rows, source, centre, spread
-            )
+            places, errors = predict(model, readers, data, rows, source, centre, spread)
             saved |= {f"{label}_{h}": v for h, v in places.items()}
-    same = {
-        h: (
-            (data.tokens[rows[rows + h < len(data.tokens)].cuda()].float())
-            - data.tokens[rows[rows + h < len(data.tokens)].cuda() + h].float()
-        )
-        .pow(2)
-        .mean((1, 2))
-        .cpu()
-        .numpy()
-        for h in HORIZONS
-    }
-    name = folder / f"forecasts-{args.seed}.npz"
+            saved |= {f"features_{label}_{h}": v for h, v in errors.items()}
+    saved |= {f"features_stays_still_{h}": unchanged(data, rows, h) for h in HORIZONS}
+    name = folder / f"forecasts-{seed}.npz"
     finish(name, lambda target: np.savez_compressed(target, **saved))
     report = {
-        "seed": args.seed,
+        "seed": seed,
         "checkpoints_sha256": hashes,
         "log": logs,
         "horizons": {},
@@ -396,39 +460,32 @@ def forecast(args, data, folder):
                 squares["real"], squares["stays_still_read"], owner[line], pick
             )
         block["feature_error"] = {
-            k: round(float(v[h][inside].mean()), 4) for k, v in features.items()
+            k: round(float(saved[f"features_{k}_{h}"][inside].mean()), 4)
+            for k in (*ARMS, "real_wrong_actions", "stays_still")
         }
-        block["feature_error"]["stays_still"] = round(
-            float(same[h][inside[: len(same[h])]].mean()), 4
-        )
         report["horizons"][str(h)] = block
     main_block = report["horizons"]["10"]["bowl_moving_mm"]
     report["uses_actions"] = main_block["real_minus_shuffled_interval"][1] < 0
-    finish(
-        folder / f"forecasts-{args.seed}.json",
-        lambda target: target.write_text(json.dumps(report, indent=1)),
-    )
-    print(json.dumps({k: v for k, v in report.items() if k != "log"}, indent=1))
+    text = folder / f"forecasts-{seed}.json"
+    finish(text, lambda target: target.write_text(json.dumps(report, indent=1)))
+    return name, text
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("stage", choices=("time", "train", "forecast"))
+    parser.add_argument("stage", choices=("time",))
     parser.add_argument("folder")
-    parser.add_argument("--arm", choices=ARMS, default="real")
     parser.add_argument("--seed", type=int, default=0)
-    parser.add_argument("--updates", type=int, default=2000)
+    parser.add_argument("--updates", type=int, default=200)
     args = parser.parse_args()
-    root = Path(args.folder)
+    limit_memory()
+    clock(args, Data(Path(args.folder)))
+
+
+def limit_memory(mib=5500):
+    """Never take the whole card. Other programs may need the rest."""
     free, total = torch.cuda.mem_get_info()
-    torch.cuda.set_per_process_memory_fraction(min(5500 * 2**20, free) / total)
-    folder = root / "dynamics"
-    folder.mkdir(exist_ok=True)
-    data = Data(root)
-    if args.stage == "time":
-        clock(args, data)
-    else:
-        {"train": train, "forecast": forecast}[args.stage](args, data, folder)
+    torch.cuda.set_per_process_memory_fraction(min(mib * 2**20, free) / total)
 
 
 if __name__ == "__main__":

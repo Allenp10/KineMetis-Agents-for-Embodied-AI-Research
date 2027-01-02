@@ -32,6 +32,23 @@ For an editable PPO project, install the rl extra in the execution environment, 
 
 The adapter uses [Stable-Baselines3 PPO](https://stable-baselines3.readthedocs.io/en/master/modules/ppo.html), [Gymnasium CartPole](https://gymnasium.farama.org/environments/classic_control/cart_pole/) and [deterministic evaluation](https://stable-baselines3.readthedocs.io/en/master/common/evaluation.html). It records five evaluation seeds per training checkpoint and flags drops over 50 points. The built-in standalone adapter was exercised with CPU PyTorch on Windows. Custom worker experiments run under the configured command runner and require their own installed packages.
 
+## World model studies
+
+Open **World Models**, expand **New study** and choose the recordings. Real recordings use the GPU, so set a limit and tick the approval box. Practice recordings are made up, need no GPU and only show that the machinery works. Select **Start study**. Everything after that is automatic.
+
+The engineer proposes the plan and the supervisor questions it before anything trains. Both follow fixed rules for now. An agent can use less than you allowed, never more. The controller then runs one job at a time and shows its progress. Before the agents review the result, and again before it is saved, the controller recomputes the errors from the saved paths.
+
+| What happens | What KineMetis does |
+| --- | --- |
+| Training is interrupted, or KineMetis is restarted | It continues from the last checkpoint, up to three times per job. After that it pauses and asks you. |
+| Another kind of job is interrupted, or training has no checkpoint yet | It pauses. Select **Resume** to run that job again. |
+| The GPU is busy | The study waits and says why. |
+| The GPU limit is reached | It pauses and keeps its checkpoint. **Resume** allows the same amount again. |
+| A file, hash or number does not match its record | It stops without a finding. Start a new study. |
+| The result is negative or unclear | It is saved as it is. |
+
+Select **Pause** to free the computer. Training continues later from its last checkpoint. **Cancel** ends the study. **Verify & export ZIP** repeats every check, then packs the finding, the scores, the job files and the code that ran. Trained models stay in the Linux environment.
+
 ## Permissions and incidents
 
 Sign in as `operator` with the generated password in `DATA_DIR/.operator-token` (default `.data/.operator-token`). See [Security](../SECURITY.md) for access, recovery and upgrade instructions.

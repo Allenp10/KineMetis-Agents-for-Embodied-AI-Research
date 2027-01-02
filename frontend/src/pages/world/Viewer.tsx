@@ -12,6 +12,7 @@ export type Path = {
 /** Camera image with paths drawn over it. The image is always a real recorded frame. */
 export function Viewer({
   data,
+  study,
   recording,
   frame,
   step,
@@ -19,6 +20,7 @@ export function Viewer({
   close,
 }: {
   data: Export;
+  study: string;
   recording: Recording;
   frame: number;
   step: number;
@@ -71,7 +73,7 @@ export function Viewer({
       </defs>
       <g clipPath="url(#world-frame)">
         <image
-          href={fileUrl(recording.sheet)}
+          href={fileUrl(recording.sheet, study)}
           x={-column * size}
           y={-row * size}
           width={data.columns * size}

@@ -18,7 +18,8 @@ KineMetis is a local dashboard for running and reviewing robotics simulations wi
 | --- | --- |
 | Run a complete research round | Open **Research Center** and choose **Run one round**. The default uses scripted agents and real CPU training. |
 | Screen several candidates | Expand **Automate follow-up rounds and specialist reviews** to add rates, reviews and a fresh-seed comparison. |
-| Explore a V-JEPA 2 world model | Open **World Models** to compare predicted and real bowl paths, then choose **Start review** to have the scripted engineer and supervisor debate the result. It needs forecasts saved by the [export step](worldmodel/README.md#commands), which are not included in this repository. |
+| Run a world model study | Open **World Models** and choose **New study**. KineMetis trains, scores and rechecks six small models by itself, has the scripted agents review the result and saves the finding. **Practice** recordings need no GPU. See [what it needs](worldmodel/README.md#run-a-study). |
+| Explore a V-JEPA 2 world model | On the same page, compare predicted and real bowl paths, then choose **Start review** to have the scripted engineer and supervisor debate the saved result. Trained models and forecasts are not included in this repository. |
 | Run an adaptive experiment | In [Simulation Lab](docs/SIMULATION.md#adaptive-reach-study), choose **Run adaptive study**. KineMetis tunes a simulated arm, tests the change on two fresh target sets and exports an offline replication kit. |
 | Compare controllers in MuJoCo | Use [Simulation Lab](docs/SIMULATION.md) for a two-link reach test, trajectory replay and the optional LIBERO workflow. |
 | Inspect saved models | Open **Model Registry** for a run's provenance, scores and hash-checked checkpoint downloads. |

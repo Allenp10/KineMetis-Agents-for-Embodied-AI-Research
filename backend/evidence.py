@@ -12,6 +12,7 @@ from . import (
     tools,
     verification,
     world_review,
+    world_study,
 )
 
 
@@ -19,8 +20,9 @@ def bundle(e, t):
     r = t.get("research")
     if not r or t["state"] != "COMPLETED" or r.get("phase") != "Complete":
         raise ValueError("No completed study")
-    if r.get("study") == world_review.STUDY:
-        return archive_bytes(world_review.bundle_files(e, t))
+    for kind in (world_review, world_study):
+        if r.get("study") == kind.STUDY:
+            return archive_bytes(kind.bundle_files(e, t))
     verification.verify_history(e, t)
     negotiation.verify(e, t)
     if verification.verify(e, t) != r["verified"]:

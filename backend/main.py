@@ -35,6 +35,7 @@ from . import (
     tools,
     world,
     world_review,
+    world_study,
 )
 from .engine import Engine
 from .lifecycle import STOP
@@ -413,13 +414,23 @@ def create_app(root=None, delay=0.35):
         e.control(t, command, body.get("message", ""))
         return t
 
-    @app.get("/api/world-model")
-    async def world_model():
+    def forecasts(study):
+        """The page's own forecasts, or those of one finished study."""
         try:
-            export, sha = await asyncio.to_thread(world.read)
+            return world_study.place(e, study) if study else None
+        except KeyError:
+            raise HTTPException(404, "No finished study with this ID") from None
+
+    @app.get("/api/world-model")
+    async def world_model(study: str | None = None):
+        place = forecasts(study)
+        try:
+            export, sha = await asyncio.to_thread(world.read, place)
         except ValueError as problem:
             raise HTTPException(409, str(problem)) from None
-        return {"ready": bool(export), "export": export, "sha256": sha}
+        # Older files lack some fields. Leave those out instead of sending empty ones.
+        shown = export.model_dump(exclude_none=True) if export else None
+        return {"ready": bool(export), "export": shown, "sha256": sha}
 
     @app.post("/api/world-model/review")
     async def review_world_model():
@@ -428,10 +439,25 @@ def create_app(root=None, delay=0.35):
         except ValueError as problem:
             raise HTTPException(409, str(problem)) from None
 
-    @app.get("/api/world-model/files/{name}")
-    async def world_model_file(name: str):
+    @app.get("/api/world-model/studies")
+    async def world_study_options():
+        return {
+            "available": world_study.available(),
+            "options": world_study.options(),
+        }
+
+    @app.post("/api/world-model/studies")
+    async def start_world_study(spec: world_study.Request):
         try:
-            raw, kind = await asyncio.to_thread(world.file, name)
+            return world_study.create(e, spec)
+        except ValueError as problem:
+            raise HTTPException(409, str(problem)) from None
+
+    @app.get("/api/world-model/files/{name}")
+    async def world_model_file(name: str, study: str | None = None):
+        place = forecasts(study)
+        try:
+            raw, kind = await asyncio.to_thread(world.file, name, place)
         except KeyError:
             raise HTTPException(404, "Unknown forecast file") from None
         except ValueError as problem:

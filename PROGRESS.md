@@ -8,6 +8,36 @@
 
 ## Verified locally on Windows
 
+### World models M1, part 8: a study that the app runs itself (1 January 2027)
+
+One request now takes a world model study from a plan to a saved finding. **It is proved on made-up data only.** Reproducing the three-seed result on the GPU is still to do, and it needs the operator's approval. Nothing in this part used the GPU, a paid service or a download.
+
+- **What runs.** The engineer proposes, the supervisor questions, and nothing trains before they agree. Then 13 jobs run one at a time: check the recordings, train two models and score them for each of three seeds, combine the seeds, recheck every error with separate code and write the forecasts. The controller recomputes the result, the agents debate it, and the controller checks it again before saving the finding. Both agents are still scripted.
+- **Agents cannot raise a limit.** They may only shorten the training. The GPU limit and its approval belong to each request.
+- **Where it starts.** The World Models page, `research run --protocol world_study`, or one MCP grant. The debate is always on.
+
+**Proof.** `scripts/world_study_check.py` used a real controller, real Linux jobs and real training of tiny networks on made-up recordings:
+
+| Case | Result |
+|---|---|
+| One request, sent as the page sends it, and no other command | Finding saved. Lead of 19.1 mm at 10 steps, 95% range 13.9 to 23.1 mm. |
+| Started from the CLI. Training killed halfway, then the controller killed during another model | Same finding. Both jobs resumed from their checkpoints and no other job ran twice. **All six models have exactly the same weights as in the unbroken run.** |
+| Started over MCP. The actions are random numbers | No clear result, as it should be. Lower error in 1 of 3 runs, 95% range -0.7 to 0.6 mm. |
+| A finished model changed on disk | Blocked at the next job. No finding. |
+
+The four cases ran twice with the same results. Each run took seven to nine minutes, three cases at a time.
+
+- **Also blocked in tests:** a wrong number, another model's hash, other seeds, an extra or missing file, a changed job order, changed code, and forecasts changed during the debate.
+- **Interruptions.** Training resumes by itself from a recorded checkpoint, at most three times per job. Every other interrupted job waits for the operator. A busy GPU makes the study wait. At the GPU limit it pauses and keeps its checkpoint.
+- **The recheck now covers everything.** `verify.py` recomputes arm, still-bowl and feature errors, the reference errors, both intervals and the decision. On the finished real result it found no mismatch. The controller also recomputes the arm and still-bowl errors when an export has them.
+- **The robot data check now passes or fails.** It passed on the real recordings in 22 seconds. A study on real recordings will not train without a pass.
+- **A gap found by the new tests.** A wrong window count in `seeds.json` went unnoticed. It is now checked. The real result was not affected.
+- **MCP and CLI.** Both now return the finding in one sentence and say plainly when KineMetis is not running.
+- **GitHub checks** now lint and test `worldmodel/` and run three of the cases above, without a GPU.
+- **Tests.** 189 tests pass on Windows, 47 of them new, and one file is skipped because it needs `numpy`. 49 world model tests pass in the Linux environment. Ruff, TypeScript, the Vite build and the full Chrome check pass. The Chrome check runs a study with stand-in jobs.
+- **A second version exists.** Another session built its own step 1 at the same time, on the old branch `research/world-models` (`ead4e7c`). It is not merged, because both versions use the same file names in different ways. Its notes say it has not run on Windows or on real recordings. Two of its ideas are worth adding here later: live agents may cite only checked numbers, and GridWorld studies started over MCP include the debate.
+- **Not verified.** A study on real recordings or on the GPU, live models in the debate, and a study left running overnight. The time estimate of 172 GPU minutes comes from earlier runs.
+
 ### World models M1, part 7: the agent review (1 January 2027)
 
 The engineer and supervisor reviewed the three-seed result. The verdict appears on the World Models page. **Both agents are scripted.** They follow fixed rules, so this shows that the review process works on a real result. It is not an independent judgement of the science.

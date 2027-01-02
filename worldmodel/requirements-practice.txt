@@ -1,0 +1,8 @@
+# Enough for practice studies and the tests. No GPU, encoder or simulator.
+# Install torch first, from https://download.pytorch.org/whl/cpu
+av==15.1.0
+h5py==3.16.0
+numpy==2.5.5
+pillow==13.0.0
+pytest==9.2.0
+torch==2.15.0

@@ -30,6 +30,7 @@ import {
   useForecasts,
 } from "./data";
 import { AgentReview, covers, useReviews } from "./AgentReview";
+import { Studies, useStudies } from "./Studies";
 import { Key, Series, StepChart } from "./StepChart";
 import { PatchMap, Path, Viewer } from "./Viewer";
 
@@ -158,17 +159,26 @@ function Results({ data }: { data: Export }) {
         <em>
           Averages of {data.seeds.length} training runs on{" "}
           {data.recordings.length} validation recordings. Errors are per axis.
-          Straight-line distances are about 1.7 times larger. At 1 step, every
-          error is about the size of the position reader's own, so it says
-          little.
+          Straight-line distances are about 1.7 times larger.
+          {!data.synthetic &&
+            " At 1 step, every error is about the size of the position reader's own, so it says little."}
         </em>
       </p>
     </section>
   );
 }
 
-function Evidence({ data, sha }: { data: Export; sha: string }) {
-  const reviewed = covers(useReviews()[0], sha);
+function Evidence({
+  data,
+  sha,
+  study,
+}: {
+  data: Export;
+  sha: string;
+  study: string;
+}) {
+  // A study is always reviewed before it is published.
+  const reviewed = covers(useReviews()[0], sha) || !!study;
   return (
     <section className="pad">
       <h2>
@@ -207,7 +217,9 @@ function Evidence({ data, sha }: { data: Export; sha: string }) {
           <dt>Errors recomputed by a separate script</dt>
           <dd>
             {data.recomputed
-              ? "Yes, for the moving bowl and the decision above"
+              ? data.results["10"]?.arm
+                ? "Yes, for the bowl, the arm and the decision above"
+                : "Yes, for the moving bowl and the decision above"
               : "No"}
           </dd>
           {Object.entries(data.hashes).map(([k, v]) => (
@@ -224,7 +236,7 @@ function Evidence({ data, sha }: { data: Export; sha: string }) {
   );
 }
 
-function Lab({ data }: { data: Export }) {
+function Lab({ data, study }: { data: Export; study: string }) {
   const [index, choose] = useState(0),
     [setup, set] = useState<Setup>({
       model: "real",
@@ -240,7 +252,7 @@ function Lab({ data }: { data: Export }) {
     [close, zoom] = useState(true),
     [playing, play] = useState(false);
   const wanted = data.recordings[index];
-  const { loaded, problem } = useForecasts(wanted);
+  const { loaded, problem } = useForecasts(wanted, study);
   // While another recording loads, the last one stays on screen.
   const r = data.recordings.find((x) => x.name === loaded?.name) || wanted;
   const last = (x: Recording) => x.first_start + x.starts - 1;
@@ -389,6 +401,7 @@ function Lab({ data }: { data: Export }) {
           </div>
           <Viewer
             data={data}
+            study={study}
             recording={r}
             frame={shownFrame}
             step={step}
@@ -622,9 +635,10 @@ function Lab({ data }: { data: Export }) {
           </div>
           <p>
             <em>
-              {data.encoder} turns each image into an 8×8 grid of features. The
-              world model predicts those features, not pictures. Similar colours
-              mean similar features.
+              {data.synthetic ? "This data has" : data.encoder + " makes"} an
+              8×8 grid of features for each image. The world model predicts
+              those features, not pictures. Similar colours mean similar
+              features.
             </em>
           </p>
         </section>
@@ -633,8 +647,10 @@ function Lab({ data }: { data: Export }) {
   );
 }
 
-export function WorldModels() {
-  const { loading, data, sha = "", problem } = useExport();
+/** The forecasts of one result, and what they show. */
+function Forecasts({ study, back }: { study: string; back: () => void }) {
+  const { loading, data, sha = "", problem } = useExport(study);
+  const made = useStudies().find((t) => t.id === study)?.created;
   if (loading) return <Empty>Looking for saved forecasts…</Empty>;
   if (problem)
     return (
@@ -642,6 +658,7 @@ export function WorldModels() {
         <p className="bad" role="alert">
           {problem}
         </p>
+        {study && <button onClick={back}>Back to the saved result</button>}
       </section>
     );
   if (!data)
@@ -649,28 +666,46 @@ export function WorldModels() {
       <section className="pad">
         <h2>No saved forecasts yet</h2>
         <p>
-          This page shows forecasts saved by a trained world model. Create them
-          with the export step in <code>worldmodel/README.md</code>, then
-          refresh.
+          Start a study above. When it finishes, choose “Show its forecasts”.
         </p>
       </section>
     );
   return (
-    <div className="world-page">
+    <>
+      {study && (
+        <div className="row world-shown">
+          <p>
+            Showing the forecasts of the study from{" "}
+            {made && new Date(made * 1000).toLocaleString()}.
+          </p>
+          <button onClick={back}>Back to the saved result</button>
+        </div>
+      )}
       {data.synthetic && (
         <p className="world-note" role="note">
-          Synthetic test data. Every number on this page is made up.
+          Synthetic test data. Every number below is made up.
         </p>
       )}
       <p>
-        {data.encoder} sees a robot arm pick up a bowl. A small world model then
-        predicts what happens next from the robot's actions. Pick a moment and
-        compare its prediction with what really happened.
+        {data.synthetic
+          ? "An arm carries a bowl. A small world model predicts what happens next from the arm's actions."
+          : `${data.encoder} sees a robot arm pick up a bowl. A small world model then predicts what happens next from the robot's actions.`}{" "}
+        Pick a moment and compare its prediction with what really happened.
       </p>
-      <Lab data={data} />
+      <Lab key={sha} data={data} study={study} />
       <Results data={data} />
-      <AgentReview sha={sha} />
-      <Evidence data={data} sha={sha} />
+      {!study && <AgentReview sha={sha} />}
+      <Evidence data={data} sha={sha} study={study} />
+    </>
+  );
+}
+
+export function WorldModels() {
+  const [study, show] = useState("");
+  return (
+    <div className="world-page">
+      <Studies shown={study} show={show} />
+      <Forecasts study={study} back={() => show("")} />
     </div>
   );
 }

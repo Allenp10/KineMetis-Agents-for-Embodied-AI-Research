@@ -21,6 +21,7 @@ class Span:
     utilization_sum: float = 0
     peak: int | None = None
     last_reading: float = 0
+    outcome: str = ""  # set by the work itself when it ended early without an error
 
     def sample(self, health):
         gpu = health.get("gpu")
@@ -90,7 +91,7 @@ class Meter:
         self.live[key] = span
         status = "finished"
         try:
-            yield
+            yield span
             end_state = experiment["state"] if experiment else t["state"]
             if end_state in ("FAILED", "CANCELLED"):
                 status = end_state.lower()
@@ -99,6 +100,7 @@ class Meter:
                 and (t.get("benchmark") or {}).get("phase") == "Stopped"
             ):
                 status = "stopped"
+            status = span.outcome or status
         except asyncio.CancelledError:
             status = "cancelled" if t["state"] == "CANCELLED" else "interrupted"
             raise

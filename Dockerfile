@@ -14,6 +14,7 @@ FROM runner AS controller
 WORKDIR /app
 COPY LICENSE NOTICE THIRD_PARTY_NOTICES.md ./
 COPY backend backend
+COPY worldmodel worldmodel
 COPY prompts prompts
 COPY configs configs
 COPY examples examples

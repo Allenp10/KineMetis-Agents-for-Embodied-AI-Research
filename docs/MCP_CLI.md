@@ -45,6 +45,24 @@ Use **Usage & costs → Compute usage** or `budget compute` for project totals. 
 
 Use `research status TASK_ID` with the returned ID. These examples run offline. The reach protocol requires the CPU simulation environment. The grid protocol accepts `--configured` to use the saved model pair, plus an optional token ceiling with `--tokens`. A positive USD allowance also requires both `--budget-usd` and explicit `--allow-paid`. Hosted access, pricing and key checks still apply.
 
+## Run a world model study
+
+One command starts a whole study. KineMetis plans it, trains both models for three seeds, scores them, rechecks every error with separate code, has the scripted agents review the result and saves the finding. Nothing else needs to be typed.
+
+```powershell
+.\kinemetis.cmd research run --protocol world_study --data practice
+```
+
+Practice data is made up, needs no GPU and takes about five minutes. Use `practice_random` for a case that should find no clear winner. Real recordings need a GPU limit and its approval:
+
+```powershell
+.\kinemetis.cmd research run --protocol world_study --data table_center --gpu-minutes 190 --allow-gpu
+```
+
+Optional settings are `--seeds 0 1 2` and `--updates`, the most training updates per model. The agents may lower the updates to fit the limit, never raise them. At the limit the study pauses and keeps its checkpoint. Only one study can be open at a time.
+
+`research status TASK_ID` shows the current job, its progress, the GPU time used and, at the end, the scores and the finding in one sentence. Pause, resume and cancel are on the World Models page. The study needs the [Linux environment](../worldmodel/README.md#run-a-study).
+
 ## Connect MCP
 
 Generate a local configuration for your MCP host or inspect available tools with the bundled client.
@@ -62,17 +80,23 @@ The first command prints a JSON `mcpServers` entry containing absolute paths and
 | --- | --- | --- |
 | `compute_status` | Both roles | Active wall time, GPU slot time and recent intervals |
 | `budget_status` | Both roles | Project, day and role balances |
-| `list_tasks` | Both roles | Latest 25 IDs, states, costs and available study metrics |
-| `task_status` | Both roles | One task by `task_id`. CLI uses `--task-id` |
+| `list_tasks` | Both roles | Latest 25 IDs, states, costs and available study metrics. World model studies also show their progress and finding |
+| `task_status` | Both roles | One task by `task_id`, with the same fields. CLI uses `--task-id` |
 | `run_study` | Explicit engineer grant | One offline study, no tool arguments |
 
-Both roles start read-only. To preauthorize **one** fixed offline study, generate an engineer configuration with a unique grant label. Choose `grid` or `reach`. The following example prints configuration only.
+Both roles start read-only. To preauthorize **one** fixed offline study, generate an engineer configuration with a unique grant label. Choose `grid`, `reach` or `world_study`. The following example prints configuration only.
 
 ```powershell
 .\kinemetis.cmd mcp config --role engineer --allow-study grid --grant-id lab-grid-001
 ```
 
-The host can now invoke `run_study` with an empty object. A grant label is a nonsecret identifier. Authority comes from trusted launch options and local operator access. Grant labels are unique across both protocols within a project. The scheduler consumes the grant before dispatch. Reuse fails even after restart. If a submission is interrupted, inspect task history before issuing another grant.
+A world model study needs its recordings, and real recordings also need the GPU limit and its approval. The assistant cannot change either.
+
+```powershell
+.\kinemetis.cmd mcp config --role engineer --allow-study world_study --data practice --grant-id lab-world-001
+```
+
+The host can now invoke `run_study` with an empty object. A grant label is a nonsecret identifier. Authority comes from trusted launch options and local operator access. Grant labels are unique across all protocols within a project. The scheduler consumes the grant before dispatch. Reuse fails even after restart. If a world model study cannot start, for example because another one is open, the grant is not used up. If KineMetis is not running, every tool says so and nothing starts. If a submission is interrupted, inspect task history before issuing another grant.
 
 The gateway never exposes budget changes, tool approvals, shell commands, arbitrary files, model configuration, raw reports, paid calls or physical controls. The internal worker and supervisor retain their typed plan, action and review protocol. An MCP host with separate shell access to the operator account could independently use the operator CLI. Only grant those privileges to a trusted operator. Keep credentials out of MCP configuration.
 

@@ -53,6 +53,12 @@ class Recording(Strict):
     maps: File
 
 
+class Part(Strict):
+    windows: int
+    real_mm: list[float]
+    shuffled_mm: list[float]
+
+
 class Result(Strict):
     windows: int
     real_mm: list[float]
@@ -61,6 +67,9 @@ class Result(Strict):
     interval_over_demonstrations: list[float] = Field(min_length=2, max_length=2)
     stays_still_mm: list[float]
     reader_on_true_future_mm: list[float]
+    # Older files do not have these.
+    bowl_still: Part | None = None
+    arm: Part | None = None
 
 
 class Export(Strict):
@@ -94,13 +103,14 @@ def folder():
     )
 
 
-def read():
+def read(place=None):
     """The saved forecasts and their hash, or None twice if none exist.
 
-    Raises ValueError if they are damaged.
+    Reads the World Models page's folder unless given a study's own. Raises ValueError if the
+    files are damaged.
     """
     try:
-        raw = (folder() / "manifest.json").read_bytes()
+        raw = ((place or folder()) / "manifest.json").read_bytes()
     except FileNotFoundError:
         return None, None
     except OSError:
@@ -111,9 +121,9 @@ def read():
         raise ValueError("Saved forecasts are damaged.") from None
 
 
-def file(name):
+def file(name, place=None):
     """Contents and media type of one listed file, after checking its hash."""
-    export, _ = read()
+    export, _ = read(place)
     listed = {
         f.name: f
         for r in (export.recordings if export else [])
@@ -121,7 +131,7 @@ def file(name):
     }
     if name not in listed:
         raise KeyError(name)
-    path = folder() / name
+    path = (place or folder()) / name
     try:
         if path.is_symlink() or path.stat().st_size != listed[name].bytes:
             raise ValueError("Saved forecasts changed.")

@@ -108,6 +108,39 @@ const assert = require("node:assert/strict");
       await p
         .getByText(/^The agent review used scripted agents/)
         .waitFor({ timeout: 3000 });
+      await p.getByText("New study", { exact: true }).click();
+      const begin = p.getByRole("button", { name: "Start study", exact: true });
+      // GPU time needs an explicit yes, and changing the limit takes it back.
+      assert.ok(await begin.isDisabled());
+      await p.getByLabel(/^Allow up to/).check();
+      assert.ok(await begin.isEnabled());
+      await p.getByLabel("GPU limit in minutes").fill("60");
+      assert.ok(await begin.isDisabled());
+      await p.getByText(/will shorten the training/).waitFor({ timeout: 3000 });
+      await p
+        .getByLabel("Recordings", { exact: true })
+        .selectOption("practice");
+      await begin.click();
+      await p.getByText("Improvement confirmed").waitFor({ timeout: 60000 });
+      await p.getByText("What the agents said").click();
+      await p.getByText(/^Which result would show/).waitFor({ timeout: 3000 });
+      await p.getByText("Jobs and time").click();
+      await button("Show its forecasts");
+      await p
+        .getByText(/^Showing the forecasts of the study/)
+        .waitFor({ timeout: 10000 });
+      await p.getByLabel("Starting moment", { exact: true }).fill("10");
+      await p.getByLabel("Forecast length", { exact: true }).fill("5");
+      assert.equal(await figure("Prediction error, per axis"), "2.0 mm");
+      assert.equal(
+        await p.getByText("Agent review", { exact: true }).count(),
+        0,
+      );
+      await p.screenshot({ path: ".test-world-study.png", fullPage: true });
+      await button("Back to the saved result");
+      await p
+        .getByText("Claim accepted, with limits")
+        .waitFor({ timeout: 10000 });
       await p.screenshot({ path: ".test-world.png", fullPage: true });
       await p.setViewportSize({ width: 390, height: 844 });
       assert.equal(

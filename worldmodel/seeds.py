@@ -10,15 +10,13 @@ Rule fixed on 1 January 2027, after seed 0 was scored and before seeds 1 and 2 w
 - Every planned seed is reported. None is dropped or replaced.
 """
 
-import argparse
 import json
-from pathlib import Path
 
 import numpy as np
 
 from worldmodel.data import moving_windows
+from worldmodel.prepare import finish
 
-SEEDS = (0, 1, 2)
 HORIZONS = (1, 5, 10, 25)
 T_TWO_SIDED = 4.303  # 95%, two degrees of freedom
 
@@ -75,19 +73,19 @@ def holds(block):
     )
 
 
-def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("folder")
-    folder = Path(parser.parse_args().folder) / "dynamics"
-    runs = [dict(np.load(folder / f"forecasts-{seed}.npz")) for seed in SEEDS]
+def combine_runs(folder, seeds):
+    """Score three training seeds together and return the file with the result."""
+    if len(set(seeds)) != 3:
+        raise ValueError("The rule and the interval over seeds need three seeds.")
+    runs = [dict(np.load(folder / f"forecasts-{seed}.npz")) for seed in seeds]
     owner, positions, rows = (runs[0][k] for k in ("owner", "positions", "rows"))
     if any(
         not np.array_equal(r[k], runs[0][k])
         for r in runs
         for k in ("owner", "positions", "rows")
     ):
-        raise SystemExit("The seeds were not scored on the same windows.")
-    report = {"seeds": SEEDS, "horizons": {}}
+        raise ValueError("The seeds were not scored on the same windows.")
+    report = {"seeds": list(seeds), "horizons": {}}
     for h in HORIZONS:
         inside, moves, target = chosen_windows(owner, positions, rows, h)
         block = {}
@@ -123,9 +121,6 @@ def main():
                 ).tolist()
         report["horizons"][str(h)] = block
     report["uses_actions_across_seeds"] = holds(report["horizons"]["10"]["bowl_moving"])
-    (folder / "seeds.json").write_text(json.dumps(report, indent=1))
-    print(json.dumps(report, indent=1))
-
-
-if __name__ == "__main__":
-    main()
+    path = folder / "seeds.json"
+    finish(path, lambda target: target.write_text(json.dumps(report, indent=1)))
+    return path

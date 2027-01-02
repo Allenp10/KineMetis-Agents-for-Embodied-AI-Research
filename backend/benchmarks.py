@@ -98,6 +98,14 @@ def wsl_path(p):
     return "/mnt/" + path.drive[0].lower() + "/" + "/".join(path.parts[1:])
 
 
+def linux(root, argv):
+    """Run a command in Ubuntu from a task's folder. On Linux it runs as it is."""
+    if os.name != "nt":
+        return argv
+    wsl = str(Path(os.environ["SystemRoot"]) / "System32/wsl.exe")
+    return [wsl, "-d", "Ubuntu", "--cd", wsl_path(root), "--exec", *argv]
+
+
 def command(spec, root):
     if spec.mode == "reach":
         return [
@@ -124,17 +132,7 @@ def command(spec, root):
         str(spec.seed),
         str(spec.task_id),
     ]
-    if os.name == "nt":
-        return [
-            str(Path(os.environ["SystemRoot"]) / "System32/wsl.exe"),
-            "-d",
-            "Ubuntu",
-            "--cd",
-            wsl_path(root),
-            "--exec",
-            *argv,
-        ]
-    return argv
+    return linux(root, argv)
 
 
 def enqueue(e, spec):
@@ -315,18 +313,18 @@ def inspect_interruption(root, b):
         )
 
 
-def gpu_reason(e):
+def gpu_reason(e, need=MIN_FREE):
     gpu = e.health.get("gpu")
     if not gpu or time.time() - e.health.get("at", 0) > 10:
         return "Waiting for a current GPU reading"
-    if gpu[2] - gpu[1] < MIN_FREE:
-        return f"Waiting for {MIN_FREE} MiB free on GPU 0"
-    if any(
+    if any(span.gpu for span in e.meter.live.values()) or any(
         t.get("benchmark", {}).get("config", {}).get("mode") == "libero"
         and t.get("active")
         for t in e.s.tasks.values()
     ):
         return "Waiting for the GPU evaluation slot"
+    if gpu[2] - gpu[1] < need:
+        return f"Waiting for {need} MiB free on GPU 0"
     return ""
 
 

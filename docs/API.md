@@ -37,8 +37,10 @@ The API expects a loopback Host, matching Origin when present and `X-Control: 1`
 | POST /api/experiments | Queue a fixed grid or cartpole recipe. Custom commands require the approved tool flow. |
 | POST /api/studies | Queue a shared config and 2–12 distinct training seeds. Read the studies array in state for summary statistics. |
 | POST /api/experiments/{id}/cancel | Cancel a queued run or the running process tree |
-| GET /api/world-model | Saved world model forecasts for the World Models page, or `ready: false` if none exist, and the SHA-256 of their manifest. Damaged exports return 409. Never starts a job. |
-| GET /api/world-model/files/{name} | One file listed in that export, after checking its SHA-256. Unlisted names return 404 and changed files return 409. |
+| GET /api/world-model | Saved world model forecasts for the World Models page, or `ready: false` if none exist, and the SHA-256 of their manifest. Add `?study=ID` for the forecasts of a finished study. Damaged exports return 409. Never starts a job. |
+| GET /api/world-model/files/{name} | One file listed in that export, after checking its SHA-256. Also takes `?study=ID`. Unlisted names return 404 and changed files return 409. |
+| GET /api/world-model/studies | Recordings a study can use, with their time estimates, and whether studies can run here |
+| POST /api/world-model/studies | Start one world model study. Send `data` (`table_center`, `practice` or `practice_random`), and optionally three `seeds` and `updates`. Real recordings also need `gpu_minutes` and `allow_gpu: true`. It then runs to a saved finding by itself. Returns 409 with a reason if the GPU time is not approved or another study is open. Supports pause, resume and cancel. Export it with `GET /api/research/{id}/bundle`. |
 | POST /api/world-model/review | Queue an engineer and supervisor review of the saved forecasts. The controller recomputes the errors first and again before publishing. Uses scripted offline agents, so it makes no model call and needs no GPU. Returns 409 if nothing is saved or a review is already open. Export it with `GET /api/research/{id}/bundle`. |
 | GET /api/memory | Page through 24 notes at a time using `offset`, `q`, `scope` and `origin=all\|task\|operator`. State includes the newest page and `memory_more`. |
 | PUT /api/memory | Save `text` and `scope`. Set `id` to edit an operator note or `reference` to annotate a task summary without overwriting it. |

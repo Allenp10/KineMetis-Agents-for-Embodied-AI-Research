@@ -3,6 +3,7 @@
 import sys
 from datetime import timedelta
 
+import httpx
 from mcp import ClientSession, StdioServerParameters, types
 from mcp.client.stdio import stdio_client
 from mcp.server import Server
@@ -44,7 +45,9 @@ def build_server(request, role="supervisor", grant: Grant | None = None):
     if grant:
         allowed["run_study"] = (
             Empty,
-            f"Submit one preauthorized offline {grant.protocol} simulation with fixed defaults. Never retry an uncertain submission.",
+            f"Submit one preauthorized offline {grant.protocol} simulation with fixed defaults. Never retry an uncertain submission."
+            if grant.protocol != "world_study"
+            else f"Submit one preauthorized world model study on {grant.data}, using at most {grant.gpu_minutes} GPU minutes. It then runs by itself. Follow it with task_status. Never retry an uncertain submission.",
         )
 
     @server.list_tools()
@@ -66,6 +69,7 @@ def build_server(request, role="supervisor", grant: Grant | None = None):
     # Validate here so the SDK never echoes rejected payloads into errors.
     @server.call_tool(validate_input=False)
     async def call_tool(name, arguments):
+        text = "Tool unavailable, denied or invalid. Inspect task history before any new submission."
         try:
             spec = allowed[name][0].model_validate(arguments, strict=True)
             if name == "budget_status":
@@ -78,16 +82,13 @@ def build_server(request, role="supervisor", grant: Grant | None = None):
                 return await request("GET", "/api/gateway/tasks/" + spec.task_id)
             if name == "run_study" and grant and role == "engineer":
                 return await request("POST", "/api/gateway/studies", grant.model_dump())
+        except (httpx.ConnectError, FileNotFoundError):
+            text = "KineMetis is not running, so nothing was read or started. Ask the operator to start it, then try again."
         except Exception:
             pass
         return types.CallToolResult(
             isError=True,
-            content=[
-                types.TextContent(
-                    type="text",
-                    text="Tool unavailable, denied or invalid. Inspect task history before any new submission.",
-                )
-            ],
+            content=[types.TextContent(type="text", text=text)],
         )
 
     return server
@@ -114,6 +115,15 @@ def launch_config(args):
     ]
     if args.allow_study:
         cmd.extend(["--allow-study", args.allow_study, "--grant-id", args.grant_id])
+        for flag, value in (
+            ("--data", args.data),
+            ("--updates", args.updates),
+            ("--gpu-minutes", args.gpu_minutes),
+        ):
+            if value:
+                cmd.extend([flag, str(value)])
+        if args.allow_gpu:
+            cmd.append("--allow-gpu")
     return {"command": sys.executable, "args": cmd}
 
 

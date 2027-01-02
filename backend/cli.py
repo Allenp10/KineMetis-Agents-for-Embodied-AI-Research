@@ -51,7 +51,9 @@ def parser():
     run = research.add_parser(
         "run", help="Run a bounded simulation. Defaults to offline GridWorld."
     )
-    run.add_argument("--protocol", choices=["grid", "reach"], default="grid")
+    run.add_argument(
+        "--protocol", choices=["grid", "reach", "world_study"], default="grid"
+    )
     run.add_argument("--budget-usd", type=float, default=0)
     run.add_argument("--tokens", type=int)
     run.add_argument(
@@ -87,6 +89,13 @@ def parser():
         help="Enable a bounded evidence challenge on GridWorld",
     )
     run.add_argument("--rollouts", type=int, help="MuJoCo reaches, 216 to 408")
+    world_options(run)
+    run.add_argument(
+        "--seeds",
+        type=int,
+        nargs=3,
+        help="Three training seeds for a world model study",
+    )
     research.add_parser("status").add_argument("task_id")
 
     mcp = groups.add_parser("mcp").add_subparsers(dest="action", required=True)
@@ -97,9 +106,10 @@ def parser():
         )
         sub.add_argument(
             "--allow-study",
-            choices=["grid", "reach"],
+            choices=["grid", "reach", "world_study"],
             help="Enable a single offline study for the engineer",
         )
+        world_options(sub)
         sub.add_argument(
             "--grant-id",
             help="Unique operator label, 8 to 64 letters, numbers, underscores or hyphens",
@@ -117,6 +127,40 @@ def parser():
             )
             sub.add_argument("--task-id")
     return root
+
+
+def world_options(sub):
+    sub.add_argument(
+        "--data",
+        choices=["table_center", "practice", "practice_random"],
+        help="Recordings for a world model study. Practice data is made up and needs no GPU.",
+    )
+    sub.add_argument(
+        "--updates", type=int, help="Most training updates per model, 100 to 4000"
+    )
+    sub.add_argument(
+        "--gpu-minutes", type=int, default=0, help="GPU limit for a world model study"
+    )
+    sub.add_argument(
+        "--allow-gpu",
+        action="store_true",
+        help="Explicitly authorize the GPU limit",
+    )
+
+
+def world_choice(args):
+    """Options for a world model study. GPU time needs both its limit and its approval."""
+    if args.allow_gpu != (args.gpu_minutes > 0):
+        raise ValueError
+    return {
+        k: v
+        for k, v in (
+            ("data", args.data),
+            ("updates", args.updates),
+            ("gpu_minutes", args.gpu_minutes),
+        )
+        if v
+    }
 
 
 def limits(tokens, dollars, clear=False):
@@ -148,7 +192,9 @@ async def dispatch(args, request):
         ):
             raise ValueError
         grant = (
-            Grant(grant_id=args.grant_id, protocol=args.allow_study)
+            Grant(
+                grant_id=args.grant_id, protocol=args.allow_study, **world_choice(args)
+            )
             if args.allow_study
             else None
         )
@@ -164,6 +210,22 @@ async def dispatch(args, request):
     if args.group == "research":
         if action == "status":
             return await request("GET", "/api/gateway/tasks/" + task_id(args.task_id))
+        if args.protocol == "world_study":
+            others = ("configured", "allow_paid", "budget_usd", "negotiate", "rates")
+            others += ("panel", "replicate", "tokens", "rollouts", "seed")
+            if not args.data or any(
+                getattr(args, k) is not None
+                and getattr(args, k) is not False
+                and getattr(args, k) != 0
+                for k in others
+            ):
+                raise ValueError
+            body = world_choice(args) | {"allow_gpu": args.allow_gpu}
+            if args.seeds:
+                body["seeds"] = args.seeds
+            return summary(await request("POST", "/api/world-model/studies", body))
+        if world_choice(args) or args.seeds:
+            raise ValueError
         if args.protocol == "reach":
             if (
                 args.configured
@@ -261,6 +323,15 @@ async def execute(args):
         return await dispatch(args, request)
 
 
+def reason(response):
+    """The controller's own explanation, if it sent a short one."""
+    try:
+        detail = response.json()["detail"]
+    except (ValueError, KeyError, TypeError):
+        return []
+    return [detail] if isinstance(detail, str) and len(detail) <= 300 else []
+
+
 def main():
     args = parser().parse_args()
     try:
@@ -273,13 +344,22 @@ def main():
         if isinstance(error, httpx.HTTPStatusError):
             print(
                 f"Controller declined the request (HTTP {error.response.status_code}).",
+                *reason(error.response),
+                file=sys.stderr,
+            )
+        elif isinstance(error, httpx.ConnectError):
+            print(
+                f"KineMetis is not running on port {args.port}, so nothing was read or started. Start it with Launch KineMetis.cmd, then try again.",
                 file=sys.stderr,
             )
         elif isinstance(error, FileNotFoundError):
-            print("Start the controller or select its --data-dir.", file=sys.stderr)
+            print(
+                "No KineMetis data was found in that folder. Start the controller or select its --data-dir.",
+                file=sys.stderr,
+            )
         elif isinstance(error, ValueError):
             print(
-                "Check limits and arguments. Paid rounds require --configured --allow-paid and a positive --budget-usd.",
+                "Check limits and arguments. Paid rounds require --configured --allow-paid and a positive --budget-usd. World model studies require --data, and GPU time requires --gpu-minutes with --allow-gpu.",
                 file=sys.stderr,
             )
         else:

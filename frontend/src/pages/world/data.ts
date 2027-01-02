@@ -24,6 +24,7 @@ export type Result = {
   interval_over_demonstrations: number[];
   stays_still_mm: number[];
   reader_on_true_future_mm: number[];
+  arm?: { windows: number; real_mm: number[]; shuffled_mm: number[] };
 };
 export type Export = {
   synthetic: boolean;
@@ -58,8 +59,10 @@ export type Track = "bowl" | "arm";
 
 const EMPTY = -32768;
 const CELLS = 64 * 3;
-export const fileUrl = (f: FileInfo) =>
-  "/api/world-model/files/" + encodeURIComponent(f.name);
+/** Empty for the saved result, or the ID of the study that made the forecasts. */
+const from = (study: string) => study && "?study=" + encodeURIComponent(study);
+export const fileUrl = (f: FileInfo, study: string) =>
+  "/api/world-model/files/" + encodeURIComponent(f.name) + from(study);
 export const isRecorded = (s: Setup) => s.action === "recorded";
 export const mean = (v: number[]) => v.reduce((a, b) => a + b, 0) / v.length;
 
@@ -125,7 +128,7 @@ export function predictedMap(
   return maps.subarray(at, at + CELLS);
 }
 
-export function useExport() {
+export function useExport(study: string) {
   const [state, set] = useState<{
     loading: boolean;
     data?: Export;
@@ -134,7 +137,8 @@ export function useExport() {
   }>({ loading: true });
   useEffect(() => {
     let current = true;
-    api("world-model")
+    set({ loading: true });
+    api("world-model" + from(study))
       .then((d: Obj) => {
         if (current)
           set({
@@ -156,13 +160,13 @@ export function useExport() {
     return () => {
       current = false;
     };
-  }, []);
+  }, [study]);
   return state;
 }
 
 type Loaded = { name: string; paths: Int16Array; maps: Uint8Array };
 /** Loads one recording's forecasts and keeps the previous one on screen meanwhile. */
-export function useForecasts(r?: Recording) {
+export function useForecasts(r: Recording | undefined, study: string) {
   const kept = useRef(new Map<string, Loaded>());
   const [loaded, set] = useState<Loaded>();
   const [problem, fail] = useState("");
@@ -171,7 +175,7 @@ export function useForecasts(r?: Recording) {
     let current = true;
     fail("");
     async function get(f: FileInfo) {
-      const response = await fetch(fileUrl(f));
+      const response = await fetch(fileUrl(f, study));
       if (!response.ok)
         throw Error(
           (await response.json().catch(() => ({}))).detail ||
@@ -198,6 +202,6 @@ export function useForecasts(r?: Recording) {
     return () => {
       current = false;
     };
-  }, [r]);
+  }, [r, study]);
   return { loaded, problem };
 }

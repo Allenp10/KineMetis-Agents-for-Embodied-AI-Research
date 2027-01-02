@@ -53,14 +53,14 @@ class Reader(nn.Module):
         return self.head(torch.einsum("bnh,bnd->bhd", weights, values).flatten(1))
 
 
-def fit_reader(tokens, targets, rows, seed):
+def fit_reader(tokens, targets, rows, seed, updates=UPDATES):
     torch.manual_seed(seed)
     model = Reader(tokens.shape[-1]).to(tokens.device)
     optimiser = torch.optim.AdamW(model.parameters(), lr=1e-3, weight_decay=0.01)
-    schedule = torch.optim.lr_scheduler.OneCycleLR(optimiser, 1e-3, total_steps=UPDATES)
+    schedule = torch.optim.lr_scheduler.OneCycleLR(optimiser, 1e-3, total_steps=updates)
     # The same seed draws the same batches for both grids.
     draw = torch.Generator().manual_seed(seed)
-    for _ in range(UPDATES):
+    for _ in range(updates):
         pick = rows[torch.randint(len(rows), (BATCH,), generator=draw)].to(
             tokens.device
         )

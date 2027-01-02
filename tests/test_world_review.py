@@ -161,3 +161,16 @@ def test_only_one_review_runs_at_a_time(tmp_path, monkeypatch):
     with local_client(tmp_path, 0.5, H) as client:
         client.post(URL).raise_for_status()
         assert client.post(URL).status_code == 409
+
+
+@pytest.mark.parametrize(
+    "wrong,text",
+    [
+        (9, "raised its error from 4.0 to 9.0 mm"),
+        (3, "lowered its error from 4.0 to 3.0 mm"),
+        (4.01, "left its error at 4.0 mm"),
+    ],
+)
+def test_wrong_actions_are_described_as_measured(wrong, text):
+    said = world_review.misled({"real_mm": [3, 4, 5], "wrong_actions_mm": wrong})
+    assert text in said

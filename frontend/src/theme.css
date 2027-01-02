@@ -1278,6 +1278,13 @@ article summary {
   text-align: left;
   padding-left: 0;
 }
+.world-jobs td:first-child {
+  white-space: normal;
+}
+.world-jobs th:last-child,
+.world-jobs td:last-child {
+  padding-right: 0;
+}
 .world-table .main td {
   color: var(--fg);
   font-weight: 600;
@@ -1308,4 +1315,32 @@ article summary {
 .world-exchange p {
   max-width: 78ch;
   margin: 4px 0 0;
+}
+.world-progress progress {
+  display: block;
+  width: 100%;
+  height: 8px;
+  margin: 14px 0 10px;
+  accent-color: #8f6fff;
+}
+.world-progress p {
+  margin: 4px 0;
+}
+.world-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 14px 18px;
+  max-width: 620px;
+  margin-top: 14px;
+}
+.world-form .wide {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+.world-list button {
+  padding: 3px 10px;
+  font-size: 12px;
+}
+.world-shown p {
+  margin: 0;
 }

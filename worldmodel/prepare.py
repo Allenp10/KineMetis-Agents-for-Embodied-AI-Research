@@ -9,6 +9,7 @@ Frame t shows state t, before action t. Finished files are kept, so a stopped ru
 
 import argparse
 import hashlib
+import io
 import json
 import subprocess
 import time
@@ -21,9 +22,32 @@ from worldmodel.data import Demos, split_digest
 SIZE = 256
 
 
+class Changed(ValueError):
+    """A file or setting differs from the one that was recorded."""
+
+
+class Diverged(ValueError):
+    """Training produced invalid numbers."""
+
+
+class Hot(RuntimeError):
+    """The GPU did not cool down in time."""
+
+
 def sha256(path):
     with open(path, "rb") as source:
         return hashlib.file_digest(source, "sha256").hexdigest()
+
+
+def checked(path, expected):
+    """File contents, read once, so the bytes that are used are the bytes that were hashed."""
+    try:
+        raw = Path(path).read_bytes()
+    except FileNotFoundError:
+        raise Changed(f"{Path(path).name} is missing.") from None
+    if hashlib.sha256(raw).hexdigest() != expected:
+        raise Changed(f"{Path(path).name} changed.")
+    return io.BytesIO(raw)
 
 
 def halve(frames):
@@ -59,15 +83,18 @@ def temperature():
     return float(done.stdout.splitlines()[0])
 
 
-def cool(read=temperature, sleep=time.sleep, hot=85, cold=75, limit=900):
+def cool(
+    read=temperature, sleep=time.sleep, hot=85, cold=75, limit=900, note=lambda _: None
+):
     """Pause while the GPU is hot. Returns (temperature on arrival, seconds waited)."""
     first = now = read()
     waited = 0
     while now > cold and first >= hot:
         if waited >= limit:
-            raise RuntimeError(
+            raise Hot(
                 "The GPU stayed hot. Check the fans and close other programs that use it."
             )
+        note(now)
         sleep(5)
         waited += 5
         now = read()

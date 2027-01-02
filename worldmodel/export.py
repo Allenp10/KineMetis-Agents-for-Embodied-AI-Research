@@ -18,6 +18,8 @@ from pathlib import Path
 
 import numpy as np
 
+from worldmodel.datasets import DATASETS
+
 HORIZON = 25
 MODELS = {"real": "Real actions", "shuffled": "Shuffled actions"}
 ACTIONS = {
@@ -145,7 +147,7 @@ def roll(model, readers, data, rows, windows, room, scaling, colours=None):
     """Positions (n, HORIZON, 6) in metres and patch colours, NaN or 0 past the recording."""
     import torch
 
-    from worldmodel.dynamics import HISTORY, rollout, span
+    from worldmodel.dynamics import HISTORY, mixed, rollout, span
     from worldmodel.readout import read
 
     centre, spread = scaling
@@ -153,9 +155,9 @@ def roll(model, readers, data, rows, windows, room, scaling, colours=None):
     maps = np.zeros((len(rows), HORIZON, 64, 3), np.uint8) if colours else None
     with torch.inference_mode():
         for begin in range(0, len(rows), 64):
-            part = rows[begin : begin + 64].cuda()
+            part = rows[begin : begin + 64].to(data.device)
             seen = data.tokens[span(part, 1 - HISTORY, 1)].float()
-            with torch.autocast("cuda", dtype=torch.bfloat16):
+            with mixed(data.device):
                 made = rollout(
                     model, seen, windows[begin : begin + 64].float(), HORIZON
                 )
@@ -173,34 +175,34 @@ def roll(model, readers, data, rows, windows, room, scaling, colours=None):
     return places, maps
 
 
-def build(args):
+def build(root, folder, target, about, tell=lambda *_, **__: None):
+    """Write the page's files for one checked three-seed result. Returns the manifest path."""
     import torch
 
-    from worldmodel.dynamics import HISTORY, READERS, Data, Dynamics, span, starts
-    from worldmodel.prepare import cool, sha256
-    from worldmodel.readout import fit_reader, read
+    from worldmodel.dynamics import (
+        HISTORY,
+        Data,
+        fit_readers,
+        network,
+        rest,
+        span,
+        starts,
+    )
+    from worldmodel.prepare import sha256
+    from worldmodel.readout import read
 
-    root, target = Path(args.folder), Path(args.output)
     made = target.with_name("partial-" + target.name)
     if made.exists():
         shutil.rmtree(made)
     made.mkdir(parents=True)
-    free, total = torch.cuda.mem_get_info()
-    torch.cuda.set_per_process_memory_fraction(min(5500 * 2**20, free) / total)
-    results = json.loads((root / "dynamics" / "seeds.json").read_text())
-    seeds_sha = sha256(root / "dynamics" / "seeds.json")
-    checked = json.loads((root / "dynamics" / "seeds-checked.json").read_text())
+    results = json.loads((folder / "seeds.json").read_text())
+    seeds_sha = sha256(folder / "seeds.json")
+    checked = json.loads((folder / "seeds-checked.json").read_text())
     if checked["seeds_sha256"] != seeds_sha:
-        raise SystemExit("Run worldmodel.verify --seeds first. The results changed.")
+        raise ValueError("The result changed after it was rechecked.")
     source = json.loads((root / "manifest.json").read_text())
-    data = Data(root)
-    truth = torch.from_numpy(data.positions).cuda()
-    scaling = truth[: data.count].mean(0), truth[: data.count].std(0)
-    scaled = ((truth - scaling[0]) / scaling[1]).float()
-    readers = []
-    for seed in READERS:
-        cool()
-        readers.append(fit_reader(data.tokens, scaled, torch.arange(data.count), seed))
+    data = Data(root, about.device)
+    readers, *scaling = fit_readers(data, about.scale, tell)
     with torch.inference_mode():
         now = torch.stack([read(r, data.tokens) for r in readers]).mean(0).double()
         reader = (now * scaling[1] + scaling[0]).cpu().numpy()
@@ -210,8 +212,9 @@ def build(args):
     rows = starts(lengths, 1) + data.count
     ends = data.count + np.cumsum(lengths)
     room = ends[np.searchsorted(ends, rows.numpy(), side="right")] - 1 - rows.numpy()
-    window = span(rows.cuda(), 1 - HISTORY, HORIZON).clamp(max=len(data.tokens) - 1)
-    donors = rows.roll(len(rows) // 2 + 1).cuda()
+    here = rows.to(data.device)
+    window = span(here, 1 - HISTORY, HORIZON).clamp(max=len(data.tokens) - 1)
+    donors = here.roll(len(rows) // 2 + 1)
     middle, spread = data.action_scaling
     raw = data.actions[window] * spread + middle
     past, future, before = raw[:, :2], raw[:, 2:], raw[:, 1]
@@ -232,11 +235,11 @@ def build(args):
     checkpoints, worst = {}, 0.0
     for m, arm in enumerate(MODELS):
         for s, seed in enumerate(results["seeds"]):
-            cool()
-            file = root / "dynamics" / f"{arm}-{seed}.pt"
+            rest(data.device, tell)
+            file = folder / f"{arm}-{seed}.pt"
             checkpoints[f"{arm}-{seed}"] = sha256(file)
-            model = Dynamics().cuda()
-            state = torch.load(file, map_location="cuda", weights_only=True)
+            model = network(data, about.scale)
+            state = torch.load(file, map_location=data.device, weights_only=True)
             model.load_state_dict(state["model"])
             model.eval()
             for a, kind in enumerate(ACTIONS):
@@ -247,7 +250,7 @@ def build(args):
                 if shown:
                     maps[m, s] = colour
             # The page must show the same forecasts that were scored.
-            with np.load(root / "dynamics" / f"forecasts-{seed}.npz") as saved:
+            with np.load(folder / f"forecasts-{seed}.npz") as saved:
                 pairs = [(arm, "recorded")]
                 if arm == "real":
                     pairs.append(("real_wrong_actions", "other"))
@@ -256,18 +259,20 @@ def build(args):
                         gap = paths[m, s, list(ACTIONS).index(kind), :, h - 1]
                         gap = np.abs(gap - saved[f"{label}_{h}"])
                         if (np.isnan(gap[:, 0]) != (room < h)).any():
-                            raise SystemExit("The windows differ from the scored ones.")
+                            raise ValueError("The windows differ from the scored ones.")
                         worst = max(worst, float(np.nanmax(gap)) * 1000)
-            print(
-                f"{arm} seed {seed}: largest gap to scored {worst:.3f} mm", flush=True
+            tell(
+                "progress",
+                step=m * len(results["seeds"]) + s + 1,
+                steps=len(paths) * len(results["seeds"]),
             )
     if worst > 0.5:
-        raise SystemExit("These forecasts do not match the scored ones.")
+        raise ValueError("These forecasts do not match the scored ones.")
     recordings, base, offset = [], data.count, 0
     names = data.names[len(data.lengths["train"]) :]
     for name, length in zip(names, lengths, strict=True):
         if source["demos"][name]["split"] != "validation":
-            raise SystemExit("Only validation recordings may be shown.")
+            raise ValueError("Only validation recordings may be shown.")
         count = length - HISTORY
         part = slice(offset, offset + count)
         own = slice(base, base + length)
@@ -275,7 +280,7 @@ def build(args):
             rows[offset] != base + HISTORY - 1
             or rows[offset + count - 1] >= base + length
         ):
-            raise SystemExit("The start frames do not line up.")
+            raise ValueError("The start frames do not line up.")
         with np.load(root / "frames" / f"{name}.npz") as saved:
             sheet(saved["frames"], made / f"{name}.webp")
             actions = saved["actions"]
@@ -303,12 +308,12 @@ def build(args):
         base, offset = base + length, offset + count
     manifest = {
         "format": 1,
-        "synthetic": False,
-        "task": "Pick up the black bowl from the table centre and place it on the plate",
-        "benchmark": "LIBERO Spatial",
-        "encoder": "V-JEPA 2 ViT-L",
+        "synthetic": about.synthetic,
+        "task": about.task,
+        "benchmark": about.benchmark,
+        "encoder": about.encoder,
         "split": "validation",
-        "rate_hz": 20,
+        "rate_hz": about.rate_hz,
         "horizon": HORIZON,
         "history": HISTORY,
         "columns": COLUMNS,
@@ -331,6 +336,10 @@ def build(args):
                     "reader_on_true_future_mm",
                 )
             }
+            | {
+                part: {k: block[part][k] for k in ("windows", "real_mm", "shuffled_mm")}
+                for part in ("bowl_still", "arm")
+            }
             for h, block in results["horizons"].items()
         },
         "uses_actions": results["uses_actions_across_seeds"],
@@ -351,17 +360,7 @@ def build(args):
         shutil.rmtree(old)
     else:
         made.rename(target)
-    size = sum(f.stat().st_size for f in target.iterdir())
-    print(
-        json.dumps(
-            {
-                "recordings": len(recordings),
-                "starts": len(rows),
-                "megabytes": round(size / 2**20, 1),
-                "largest_gap_to_scored_mm": round(worst, 4),
-            }
-        )
-    )
+    return target / "manifest.json"
 
 
 def main():
@@ -372,10 +371,19 @@ def main():
     one.add_argument("folder")
     one.add_argument("--bddl", required=True)
     two = stages.add_parser("build")
+    two.add_argument("data", choices=sorted(DATASETS))
     two.add_argument("folder")
+    two.add_argument("results")
     two.add_argument("output")
     args = parser.parse_args()
-    {"camera": camera, "build": build}[args.stage](args)
+    if args.stage == "camera":
+        return camera(args)
+    about = DATASETS[args.data]
+    if about.device == "cuda":
+        from worldmodel.dynamics import limit_memory
+
+        limit_memory()
+    print(build(Path(args.folder), Path(args.results), Path(args.output), about))
 
 
 if __name__ == "__main__":

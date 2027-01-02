@@ -4,13 +4,31 @@ import hashlib
 import json
 import math
 import struct
+import sys
 import zlib
+from pathlib import Path
 
 SIZE, COLUMNS, STEPS, HORIZON, HISTORY = 32, 10, 24, 10, 3
 MODELS = ("real", "shuffled")
 ACTIONS = ("recorded", "other", "hold", "half", "reverse", "open")
 SEEDS = (0, 1, 2)
 EMPTY = -32768
+
+
+def fake_jobs(patch, behavior):
+    """Replace the Linux jobs of a study with fake_worker.py. `patch` sets an attribute."""
+    from backend import world_study
+
+    original = world_study.start
+    worker = str(Path(__file__).with_name("fake_worker.py"))
+
+    def start(e, t, job, name):
+        _, order = original(e, t, job, name)
+        return [sys.executable, "-I", worker, f"jobs/{name}", str(behavior)], order
+
+    behavior.write_text("{}")
+    patch(world_study, "start", start)
+    patch(world_study, "available", lambda: True)
 
 
 def png(width, height, pixel):
@@ -38,7 +56,7 @@ def truth(t):
     return [t * 50, 0, 1000, moved, 400, 200 + moved // 2]
 
 
-def write(folder, real=(4, 4, 4), shuffled=(14, 14, 14)):
+def write(folder, real=(4, 4, 4), shuffled=(14, 14, 14), seeds=SEEDS):
     """Each forecast drifts from the truth by its rate per step, so errors are known exactly."""
     rates = {"real": real, "shuffled": shuffled}
     folder.mkdir(parents=True, exist_ok=True)
@@ -127,7 +145,7 @@ def write(folder, real=(4, 4, 4), shuffled=(14, 14, 14)):
         "columns": COLUMNS,
         "models": [{"id": m, "label": m.capitalize() + " actions"} for m in MODELS],
         "actions": [{"id": a, "label": a.capitalize()} for a in ACTIONS],
-        "seeds": list(SEEDS),
+        "seeds": list(seeds),
         "camera": {
             "position": [0.05, -0.3, 0.4],
             "rotation": [
