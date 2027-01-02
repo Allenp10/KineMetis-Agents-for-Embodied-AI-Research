@@ -73,26 +73,28 @@ Each step starts only when the one before it is done.
 
 ### Step 1 status (1 January 2027)
 
-Built, and proved on made-up data with real training and a real controller. Details are in [PROGRESS.md](../PROGRESS.md). **One part is left: reproducing the three-seed result.** It needs about three hours of GPU time and the operator's approval.
+**Done.** It was proved on made-up data first, with real training and a real controller. Then one request reproduced the three-seed result on the GPU in 137 minutes, and all four parts of the rule below held. The six models came out exactly the same as the originals, down to the last digit. Details are in [PROGRESS.md](../PROGRESS.md).
 
-**Rule for that run, fixed before it starts.** It uses seeds 0, 1 and 2 and 2,000 updates, the same as the original. The random draws are the same too, so only rounding on the GPU should differ. Step 1 is done if all of these hold:
+That shows the app can be trusted to run this study. It is the same calculation again, so it adds no new evidence about world models.
+
+**The rule, fixed before the run.** It used seeds 0, 1 and 2 and 2,000 updates, the same as the original, with the same random draws. Step 1 is done if all of these hold:
 
 1. One request leads to a saved finding. An interruption is fine if the study handles it by its own rules.
 2. The outcome is the same: the real-action model wins in every seed and the 95% range of the lead excludes zero.
 3. Each of the six bowl errors at 10 steps is within 1.0 mm of the original (11.03, 11.27 and 10.81 mm with real actions, 15.02, 16.32 and 15.40 mm with shuffled ones).
 4. The average lead is within 0.5 mm of the original 4.55 mm.
 
-If 3 or 4 fails, the result is reported as it is and the cause is found before step 2.
+If 3 or 4 had failed, the result would have been reported as it was and the cause found before step 2.
 
 ### Known gaps
 
 | Gap | Why it matters | Fix in |
 |---|---|---|
-| Weights, features and forecasts exist only on one laptop | Losing the drive loses the evidence | Step 1, once you choose a second place |
+| Weights, features and forecasts exist only on one laptop | Losing the drive loses the evidence. The models can be rebuilt exactly in about 2 hours 20 minutes, but only from the prepared recordings and features. | Now, once you choose a second place |
 | **The bowl reader is the limit.** At 10 steps the model is wrong by about 11.0 mm, and the reader is wrong by 10.0 mm even on the true future image. | Only about 1 mm is left for a better model to show. DINOv2 against V-JEPA 2 could look like a tie, or measure the reader instead. | Before the step 2 comparison |
 | Eight validation recordings of one task | Enough for the large effect found so far, too few for many small ones | Step 3 |
 | Scripted agents cannot think of anything | The loop would run, but not do research | Step 4 |
-| The laptop overheats. Six models took about 2 hours 40 minutes. | Roughly three studies of that size in a night | Step 4 limits |
+| The laptop overheats. Six models took 2 hours 18 minutes in the app and about 2 hours 40 minutes by hand. | Three or four studies of that size in a night | Step 4 limits |
 | An agent model and training cannot share the 8 GB GPU | They must take turns, or the agents use a hosted model | Step 4 |
 
 Closed in step 1: GitHub's checks now lint and test the research code and run three practice studies. `verify.py` recomputes every reported error, including arm, still-bowl and feature errors. The robot data check passes or fails, and a study on real recordings refuses to start training without a pass.
@@ -101,8 +103,7 @@ Closed in step 1: GitHub's checks now lint and test the research code and run th
 
 | Decision | Recommendation | Needed by |
 |---|---|---|
-| Reproduce the three-seed result through the app | Yes, with a limit of 230 GPU minutes. The estimate is 172, and a hot GPU has needed a third longer. It finishes step 1. | Now |
-| A second place for the trained models, features and forecasts, about 3 GB | An external drive or your own cloud storage. They are too large for GitHub. | Soon |
+| A second place for the trained models, features and forecasts, about 3 GB | An external drive or your own cloud storage. They are too large for GitHub. | Now |
 | How to get around the reader limit | Make 25 steps the main measure for the encoder comparison and try a better reader, both fixed before any DINOv2 score exists | Step 2 |
 | Download DINOv2 (1.2 GB) and more LIBERO tasks (about 0.6 GB each) | Yes, at least two more tasks, one kept only for confirming wins | Steps 2 and 3 |
 | Approve each GPU run, or each campaign | Each campaign, with a fixed limit. Until you decide, every GPU run still needs your approval. | Step 4 |

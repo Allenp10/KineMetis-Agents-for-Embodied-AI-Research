@@ -8,9 +8,28 @@
 
 ## Verified locally on Windows
 
+### World models M1, part 9: the app repeats the three-seed result (1 January 2027)
+
+**One request reproduced the real three-seed result, and every part of the rule fixed beforehand held.** That finishes step 1 of the plan, and M1. The operator approved the run with a limit of 230 GPU minutes. It used the prepared LIBERO recordings, no downloads and no paid service.
+
+| Rule, written before the run | Result |
+|---|---|
+| One request leads to a saved finding | Yes. One CLI command, 13 jobs, no interruptions. |
+| The real-action model wins in every seed and the 95% range excludes zero | Yes. 3 of 3 seeds. The app's range is 3.1 to 6.3 mm. |
+| Each of the six errors at 10 steps is within 1.0 mm of the original | Yes. No difference to two decimals: 11.03, 11.27 and 10.81 mm with real actions, 15.02, 16.32 and 15.40 mm with shuffled ones. |
+| The average lead is within 0.5 mm of the original 4.55 mm | Yes. 4.55 mm. |
+
+- **The repeat is exact.** All six models have exactly the same weights as the originals, and the combined scores in `seeds.json` are the same byte for byte. The plan expected small rounding differences on the GPU. There were none.
+- **The app did train them again.** Each model took 19 to 23 minutes, with 54 checkpoints recorded between 16:33 and 18:41. No study code opens the folder with the original models, and the new files have their own hashes.
+- **What it proves.** The app does the same work as the commands run by hand, and training is repeatable on this computer with this software. Seed 0's original shuffled model had been interrupted and resumed, so resuming is exact on real recordings too.
+- **What it does not prove.** This is the same calculation again, not new evidence. It says nothing about other seeds, recordings, tasks or cameras.
+- **Time and heat.** 137 GPU minutes, cooling included. The app had estimated 172. The hottest reading was 87 °C.
+- **Evidence.** Study `1940d353ac4a`, forecasts SHA-256 `a633f86a…`, research code SHA-256 `b379121e…`. Its evidence ZIP exports and matches the app's records. The page was checked in Chrome on a copy of the data, at desktop and phone size.
+- **Not verified.** An interruption during a real run through the app, live models in the debate, and a study left running overnight.
+
 ### World models M1, part 8: a study that the app runs itself (1 January 2027)
 
-One request now takes a world model study from a plan to a saved finding. **It is proved on made-up data only.** Reproducing the three-seed result on the GPU is still to do, and it needs the operator's approval. Nothing in this part used the GPU, a paid service or a download.
+One request now takes a world model study from a plan to a saved finding. This part proves it on made-up data. Part 9 repeats the real three-seed result. Nothing in this part used the GPU, a paid service or a download.
 
 - **What runs.** The engineer proposes, the supervisor questions, and nothing trains before they agree. Then 13 jobs run one at a time: check the recordings, train two models and score them for each of three seeds, combine the seeds, recheck every error with separate code and write the forecasts. The controller recomputes the result, the agents debate it, and the controller checks it again before saving the finding. Both agents are still scripted.
 - **Agents cannot raise a limit.** They may only shorten the training. The GPU limit and its approval belong to each request.
@@ -36,7 +55,7 @@ The four cases ran twice with the same results. Each run took seven to nine minu
 - **GitHub checks** now lint and test `worldmodel/` and run three of the cases above, without a GPU.
 - **Tests.** 189 tests pass on Windows, 47 of them new, and one file is skipped because it needs `numpy`. 49 world model tests pass in the Linux environment. Ruff, TypeScript, the Vite build and the full Chrome check pass. The Chrome check runs a study with stand-in jobs.
 - **A second version exists.** Another session built its own step 1 at the same time, on the old branch `research/world-models` (`ead4e7c`). It is not merged, because both versions use the same file names in different ways. Its notes say it has not run on Windows or on real recordings. Two of its ideas are worth adding here later: live agents may cite only checked numbers, and GridWorld studies started over MCP include the debate.
-- **Not verified.** A study on real recordings or on the GPU, live models in the debate, and a study left running overnight. The time estimate of 172 GPU minutes comes from earlier runs.
+- **Not verified in this part.** A study on real recordings or on the GPU, live models in the debate, and a study left running overnight. The time estimate of 172 GPU minutes comes from earlier runs.
 
 ### World models M1, part 7: the agent review (1 January 2027)
 

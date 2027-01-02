@@ -43,13 +43,13 @@ Each step is one job that runs here through `run.sh` and `job.py`:
   prepared data and every earlier output. A job refuses to run if any of them differ.
 - A study runs its own copy of this folder, made when its plan was approved.
 - Training saves its state eight times, so every 250 of 2,000 updates. If it is interrupted,
-  KineMetis resumes it from the last checkpoint that it recorded. On practice data, a resumed run
-  ends with exactly the same weights as an unbroken one.
+  KineMetis resumes it from the last checkpoint that it recorded. A resumed run ends
+  with exactly the same weights as an unbroken one on the same computer.
 - Results go to `~/kinemetis-wm/studies/TASK_ID`. Set `KINEMETIS_WM` to use another folder.
 
 | Recordings | What they are | Needs |
 |---|---|---|
-| `table_center` | The prepared LIBERO demonstrations | GPU, prepared data, about three hours |
+| `table_center` | The prepared LIBERO demonstrations | GPU, prepared data, two to three hours |
 | `practice` | Made up. The motion follows the actions, so real actions should win. | Processor only, about five minutes |
 | `practice_random` | Made up. The actions are random, so there should be no clear winner. | Processor only, about five minutes |
 
@@ -97,5 +97,5 @@ controller recomputes the errors and the decision from the saved paths without u
 code from this folder. Both agents are scripted for now.
 
 Each rendering process needs about 2.5 GB of memory. Encoding and training pause when the GPU reaches
-85 C. Rendering and encoding skip finished files. Each full-size model took 20 to 35 minutes on an
+85 C. Rendering and encoding skip finished files. Each full-size model took 19 to 35 minutes on an
 8 GB RTX 3070 Ti Laptop, mostly cooling time.
