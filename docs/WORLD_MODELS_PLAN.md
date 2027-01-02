@@ -106,13 +106,47 @@ If 3 or 4 had failed, the result would have been reported as it was and the caus
 
 **By these rules:** neither encoder is better. Nothing was changed after DINOv2 was scored. At 25 steps the two readers are nearly equal, at 8.2 and 8.3 mm, so they neither made nor hid a lead.
 
-### Step 3: what it needs
+### Step 3: protection against lucky results
 
-**Not started. It waits for your review.** The aim is that KineMetis cannot report luck as a discovery. All figures are *estimates* from steps 1 and 2.
+**In progress.** The aim is that KineMetis cannot report luck as a discovery.
+
+**The rules of a campaign, fixed on 2 January 2027 before any campaign ran.** A campaign asks one question and tries one or more ideas on the same recordings.
+
+1. **A try** is one full study: two versions, with three training runs each. Every try uses seeds that no other try uses. It *looks better* only if the new version has the lower error in all three runs and the 95% range of its average lead, resampling whole recordings, is above zero. Single studies already use this rule.
+2. **Every try counts.** The number of tries is fixed at the start. Failed, stopped and cancelled tries stay in the list and in the report. They are not replaced.
+3. **One repeat.** After the last try, the one with the highest lower end of that range goes on. It runs again with the same settings and three new seeds, on a second set of recordings that no search may use. It must look better again by rule 1. If no try looked better, the campaign ends without a repeat.
+4. **The sealed test set, once.** Only if the repeat holds does the controller open the test recordings of the second set. The six models from the repeat are scored on them, and must look better again by rule 1. No agent, page or command can open them, and the database refuses a second opening for the same campaign.
+5. **Luck in training.** With the lead averaged over the second set's validation and test recordings, its 95% range across the three training runs must be above zero.
+6. **A win is confirmed only if 3, 4 and 5 all hold.** Otherwise the report says "not confirmed" and names the check that failed. There is no second repeat. If the repeat ends without a result, the win stays unconfirmed.
+7. **Stopping early.** The GPU limit covers the whole campaign, and time for the repeat is set aside first. If another try no longer fits, the search ends. Three tries in a row without a result pause the campaign.
+
+A single study can only say that something *looks better*. "Confirmed" is a word for campaigns.
+
+**What these rules are worth.** *Simulated*, with eight recordings and the spread between seeds and recordings seen in the encoder comparison:
+
+| | A try looks better | The campaign confirms it |
+|---|---|---|
+| Useless idea, 1 try | 5% | Under 0.1% |
+| Useless idea, 20 tries | 42% | 0.1% |
+| Useless idea, 20 tries, if training were mostly luck | 93% | 2.4% |
+| True lead of 1 mm, 1 try | 39% | 4% |
+| True lead of 2 mm, 1 try | 84% | 50% |
+| True lead of 3 mm, 1 try | 99% | 92% |
+
+So a confirmed win can be trusted, but a real lead of 1 mm will usually be missed. More recordings or more seeds would find more of them.
+
+**The protections are done when all of this holds on made-up data:**
+
+1. A useless idea is tried several times in the real app, with seeds picked so that at least one try looks better by luck. It is not reported as a win.
+2. At least 1,000 campaigns of 20 tries are put together from small models that were really trained on a useless idea. At most 2.5% of them confirm it.
+3. An idea that does help is confirmed, and the test set is opened exactly once.
+4. No page, command, MCP call or agent can use the second set or open the test set.
+
+**What step 3 needs.** All figures are *estimates* from steps 1 and 2. Everything after the first row waits for your review.
 
 | Part | Time | Needs |
 |---|---|---|
-| Record every attempt, make a win repeat on recordings the search never used, and let only code open the test set, once. Then show on made-up data that a useless idea, tried many times, is never reported as a win. | 2 to 4 hours | No GPU and no downloads |
+| Build the protections and show the four points above on made-up data | 2 to 4 hours | No GPU and no downloads |
 | Download two more LIBERO bowl tasks, one for searching and one kept for confirming | A few minutes | 1.0 to 1.5 GB, free, Apache 2.0 licence |
 | Prepare both for V-JEPA 2 and DINOv2 | About 1 hour, up to 4 if the GPU runs hot | GPU, 13 GB of disk |
 | Confirm a known win, real against shuffled actions, on a new task | About 2 hours | GPU |
