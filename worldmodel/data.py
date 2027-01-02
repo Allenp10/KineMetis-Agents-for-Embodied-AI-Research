@@ -5,15 +5,22 @@ Everything here uses states as the single source of time: state t, action t, sta
 """
 
 import hashlib
+import json
 import random
 
 import numpy as np
+
+from worldmodel.datasets import ENCODERS
 
 SPLITS = (("train", 0.70), ("validation", 0.15), ("test", 0.15))
 
 
 class SealedSplit(RuntimeError):
     """Raised when development code asks for test demonstrations."""
+
+
+class Unprepared(RuntimeError):
+    """An encoder has not been run on these recordings yet."""
 
 
 def split_demos(names, seed=0):
@@ -35,6 +42,55 @@ def split_demos(names, seed=0):
 def split_digest(splits):
     text = "\n".join(f"{k}:{','.join(v)}" for k, v in sorted(splits.items()))
     return hashlib.sha256(text.encode()).hexdigest()
+
+
+def listing(root, encoders):
+    """Every prepared file that a study with these encoders may read, with its recorded hash.
+
+    The first job of a study checks the files and keeps this list. Later jobs read only what it
+    names, so one hash stands for all of the data. Extra pictures are for the position reader.
+    """
+    raw = (root / "manifest.json").read_bytes()
+    manifest, mine = json.loads(raw), hashlib.sha256(raw).hexdigest()
+
+    def record(name, **expected):
+        try:
+            found = json.loads((root / name).read_text())
+        except FileNotFoundError:
+            raise Unprepared(f"{name} is missing.") from None
+        if any(found[k] != v for k, v in expected.items()):
+            raise Unprepared(f"{name} belongs to other recordings.")
+        return found
+
+    extra = record("extra.json", manifest_sha256=mine)
+    made = {
+        "demonstrations_sha256": manifest["demonstrations_sha256"],
+        "split_digest": manifest["split_digest"],
+        "encoders": {},
+        "demos": {
+            name: {
+                "split": r["split"],
+                "steps": r["steps"],
+                "frames": r["frames_sha256"],
+                "features": {},
+            }
+            for name, r in manifest["demos"].items()
+        },
+        "extra": {
+            name: {"frames": sha, "features": {}}
+            for name, sha in extra["demos"].items()
+        },
+    }
+    for encoder in encoders:
+        folder = ENCODERS[encoder].folder
+        found = record(f"{folder}.json", manifest_sha256=mine)
+        made["encoders"][encoder] = found["encoder_sha256"]
+        for part in ("demos", "extra"):
+            if set(found[part]) != set(made[part]):
+                raise Unprepared(f"{folder} does not cover every recording.")
+            for name, sha in found[part].items():
+                made[part][name]["features"][encoder] = sha
+    return made
 
 
 class Demos:

@@ -8,6 +8,59 @@
 
 ## Verified locally on Windows
 
+### World models M2, part 1: a study can compare any two settings (1 January 2027)
+
+**A study can now compare two encoders, two histories, two training lengths or two amounts of data, and the settings the agents agree on are the ones that run.** That is everything in step 2 of the plan except the comparison itself. Whole studies are proved on made-up data. On the real recordings, everything after training was rehearsed without the GPU. DINOv2 has not been downloaded, and nothing in this part used the GPU or a paid service.
+
+- **One comparison, many questions.** Two versions of a model differ in exactly one setting. Everything else is the same, including training moments and, where the setting allows it, starting weights. Real against shuffled actions is now one case of this. With the usual settings, the world models come out exactly the same as before, down to the last digit.
+- **Limits in code.** Encoder from a list, 1 to 5 past frames, 100 to 4,000 updates and 4 to 34 training recordings. The controller checks the request and every agent proposal. A plan outside the limits, or one that changes what the operator fixed, stops before anything runs.
+- **One rule in both directions.** Either version can win: lower error in all three seeds, and a 95% range that excludes zero. Otherwise there is no clear winner. Actions are judged at 10 steps as before, everything else at 25.
+- **Encoders need a fair reading.** Each encoder has its own position reader, so a lead could come from better reading instead of better prediction. The finding now says whether the readers alone could explain it.
+- **DINOv2.** The encoder code works with a small random model. The weights' size, hash and licence were read from the model page. A study that needs an encoder that has not been prepared pauses before training and says so.
+- **Where it starts.** The World Models page shows the exact question, main measure and time before anything starts. The CLI and MCP take the same choices.
+
+**A better position reader, chosen without DINOv2 and without validation recordings.** The old reader had seen too few scenes. It now also learns from 2,040 extra simulator pictures, made from the 34 training recordings by moving the arm and shifting the objects, so the true positions are known. Designs were compared on training recordings that each reader had not seen, in four rounds:
+
+| Reader | Bowl error after pickup | Worst recording |
+|---|---|---|
+| As before, recordings only | 11.8 mm | 19.8 mm |
+| 15 extra pictures per recording | 10.7 mm | 16.7 mm |
+| 30 extra pictures per recording | 10.2 mm | 16.1 mm |
+| 60 extra pictures per recording | 9.9 mm | 15.7 mm |
+| 60, with a fifth of the patches hidden at random | 10.2 mm | 17.7 mm |
+| 60, and a network twice as wide | 9.2 mm | 13.8 mm |
+| **60, and a network four times as wide (used)** | **9.0 mm** | **13.1 mm** |
+
+The widest network tried is the one used. It beat the next by 0.3 mm. Wider ones and longer training were not tried. With the design fixed, it was measured once on the eight validation recordings. While the bowl moves, its error fell from 10.0 to 8.3 mm, both 10 and 25 steps ahead. Most of what is left is distance from the camera: 11.6 mm, against 6.0 mm across the picture. While the bowl stands still it reads slightly worse than before, 4.0 mm instead of 3.5 at 10 steps.
+
+**Rehearsal on the real recordings.** Copies of the six models from the first real study went through everything that follows training, on the processor: scoring with the new reader, combining, rechecking and exporting. The conclusion is the same. Real actions win in all three seeds, and the 95% range of the lead is 3.5 to 6.7 mm at 10 steps and 7.0 to 12.3 mm at 25.
+
+| Bowl error while it moves, old reader → new reader | 5 steps | 10 steps | 25 steps |
+|---|---|---|---|
+| Reader alone, on the true future image | 10.1 → 8.2 mm | 10.0 → 8.3 mm | 10.0 → 8.3 mm |
+| Trained on real actions | 10.5 → 9.6 mm | 11.0 → 11.0 mm | 12.9 → 13.0 mm |
+| Trained on shuffled actions | 12.5 → 12.1 mm | 15.6 → 16.0 mm | 22.1 → 22.7 mm |
+
+- **What the better reader changes.** From 10 steps on, the models' own errors stay about the same. The reader mainly lowers the floor, so a better encoder now has 2.7 mm to gain at 10 steps instead of 1.0, and 4.7 mm at 25 instead of 2.8.
+- **The recheck agrees.** It found nothing wrong, and the exported forecasts give the same errors as the scores.
+- **Rounding on a GPU should not trip the recheck.** With the GPU's rounding imitated on the processor, 168 sampled forecasts moved by at most 0.41% in features and 0.62 mm in positions. The recheck allows 3% and 1.5 mm.
+
+**Proof.** `scripts/world_study_check.py` with a real controller, real Linux jobs and real training of tiny networks on made-up recordings:
+
+| Case | Result |
+|---|---|
+| Start a study on the page and leave it alone | Finding saved. Real actions led by 19.2 mm at 10 steps, in all three seeds. |
+| Kill a training job, then kill and restart the whole controller | Same finding. All six models have exactly the same weights as without the interruptions. |
+| Replace the actions with random numbers | "It is not clear", with a range of -0.7 to 0.7 mm |
+| Change a finished model on disk | Stopped, no finding |
+| Compare a blurred encoder with a sharp one | The blurred one predicted 23.1 mm worse at 25 steps, and lost in all three seeds. The finding adds that its reader alone could explain that. |
+| Let the engineer ask for unusual settings | The finished models have exactly those settings |
+
+- **Earlier results still hold.** The saved review and the study on real recordings both recheck and export with the new code, on a copy of the operator's data. Files of the first studies are read as they are and never rewritten.
+- **A correction.** Earlier notes said the encoder ran in full precision. On NVIDIA GPUs, PyTorch keeps only about three digits in the first layer unless told otherwise, and all V-JEPA 2 features were made that way. Results stand, because every model used the same features. `encode --device cpu` imitates it, and its features then differ by 0.015% from the GPU's, against 3% without it.
+- **Tests.** All 219 Windows tests and 70 Linux tests pass, and so do Ruff, the frontend build and the full browser check. Trained from the same seed, the old code and the new code give identical models.
+- **Not verified.** DINOv2 itself, any comparison other than actions on real recordings, training with the new code on the GPU, and live models that choose settings. The scripted agents still only shorten the training. The estimate for the encoder comparison, 179 GPU minutes plus about 50 to prepare DINOv2's features, comes from the V-JEPA 2 runs.
+
 ### World models M1, part 9: the app repeats the three-seed result (1 January 2027)
 
 **One request reproduced the real three-seed result, and every part of the rule fixed beforehand held.** That finishes step 1 of the plan, and M1. The operator approved the run with a limit of 230 GPU minutes. It used the prepared LIBERO recordings, no downloads and no paid service.

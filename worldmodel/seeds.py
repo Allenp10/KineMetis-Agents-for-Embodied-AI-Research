@@ -1,10 +1,12 @@
-"""Combine the forecasts of three training seeds into one result.
+"""Combine three training seeds into one result and decide whether the candidate is better.
 
-Rule fixed on 1 January 2027, after seed 0 was scored and before seeds 1 and 2 were:
-- Main measure: bowl error at 10 steps over windows where the bowl moves.
-- "Uses the actions across seeds" needs both of these. The real-action model is better in
-  every seed, and the 95% interval of the seed-averaged difference, resampling whole
-  demonstrations, excludes zero.
+The rule is the same for every comparison and was fixed before any of them was scored:
+- Main measure: bowl error over windows where the bowl moves. It is taken 10 steps ahead for
+  real against shuffled actions, as in the first study, and 25 steps ahead for anything else.
+  Two working models differ little, and the position reader hides less of it further ahead.
+- One version "is better" if both of these hold. It has the lower error in every seed, and the
+  95% interval of its average lead, resampling whole recordings, excludes zero. The rule is the
+  same for the candidate and the baseline. If it holds for neither, there is no clear result.
 - The spread between seeds is reported next to it, with a t interval over the seeds. Three
   seeds make that interval wide, so it does not decide the claim.
 - Every planned seed is reported. None is dropped or replaced.
@@ -33,59 +35,60 @@ def chosen_windows(owner, positions, rows, horizon):
     return inside, moves, target
 
 
-def combine(real, shuffled, demos, draws=10000):
-    """real and shuffled are (seeds, windows) squared errors summed over xyz, in metres."""
+def combine(candidate, baseline, demos, draws=10000):
+    """Both are (seeds, windows) squared errors summed over xyz, in metres.
+
+    A lead is the baseline's error minus the candidate's, so above zero favors the candidate.
+    """
     names = np.unique(demos)
     size = np.array([3 * (demos == n).sum() for n in names])
     sums = np.array(
-        [[arm[:, demos == n].sum(1) for n in names] for arm in (real, shuffled)]
+        [[arm[:, demos == n].sum(1) for n in names] for arm in (candidate, baseline)]
     )
     each = 1000 * np.sqrt(sums.sum(1) / size.sum())
     pick = np.random.default_rng(0).integers(len(names), size=(draws, len(names)))
     drawn = 1000 * np.sqrt(
         sums[:, pick].sum(2) / size[pick].sum(1)[None, :, None]
     )  # (arm, draw, seed)
-    gaps = (drawn[0] - drawn[1]).mean(1)
-    difference = each[0] - each[1]
-    spread = difference.std(ddof=1)
-    reach = T_TWO_SIDED * spread / np.sqrt(len(difference))
-    middle = difference.mean()
+    leads = (drawn[1] - drawn[0]).mean(1)
+    lead = each[1] - each[0]
+    spread, middle = lead.std(ddof=1), lead.mean()
+    reach = T_TWO_SIDED * spread / np.sqrt(len(lead))
+
+    def two(values):
+        return np.round(values, 2).tolist()
+
     return {
-        "real_mm": np.round(each[0], 2).tolist(),
-        "shuffled_mm": np.round(each[1], 2).tolist(),
-        "difference_mm": np.round(difference, 2).tolist(),
-        "mean_difference_mm": round(float(middle), 2),
-        "interval_over_demonstrations": np.round(
-            np.percentile(gaps, (2.5, 97.5)), 2
-        ).tolist(),
+        "candidate_mm": two(each[0]),
+        "baseline_mm": two(each[1]),
+        "lead_mm": two(lead),
+        "mean_lead_mm": round(float(middle), 2),
+        "interval_over_recordings": two(np.percentile(leads, (2.5, 97.5))),
         "sd_between_seeds": round(float(spread), 2),
-        "interval_over_seeds": [
-            round(float(middle - reach), 2),
-            round(float(middle + reach), 2),
-        ],
+        "interval_over_seeds": two([middle - reach, middle + reach]),
     }
 
 
-def holds(block):
-    return (
-        all(d < 0 for d in block["difference_mm"])
-        and block["interval_over_demonstrations"][1] < 0
-    )
+def better(block):
+    """The version that wins by the rule, or None."""
+    leads, (low, high) = block["lead_mm"], block["interval_over_recordings"]
+    if min(leads) > 0 and low > 0:
+        return "candidate"
+    if max(leads) < 0 and high < 0:
+        return "baseline"
+    return None
 
 
-def combine_runs(folder, seeds):
+def combine_runs(folder, seeds, main):
     """Score three training seeds together and return the file with the result."""
-    if len(set(seeds)) != 3:
-        raise ValueError("The rule and the interval over seeds need three seeds.")
+    if len(set(seeds)) != 3 or main not in HORIZONS:
+        raise ValueError("The rule needs three seeds and a known horizon.")
     runs = [dict(np.load(folder / f"forecasts-{seed}.npz")) for seed in seeds]
-    owner, positions, rows = (runs[0][k] for k in ("owner", "positions", "rows"))
-    if any(
-        not np.array_equal(r[k], runs[0][k])
-        for r in runs
-        for k in ("owner", "positions", "rows")
-    ):
+    shared = ("owner", "positions", "rows", "reader_candidate", "reader_baseline")
+    if any(not np.array_equal(r[k], runs[0][k]) for r in runs for k in shared):
         raise ValueError("The seeds were not scored on the same windows.")
-    report = {"seeds": list(seeds), "horizons": {}}
+    owner, positions, rows = (runs[0][k] for k in shared[:3])
+    report = {"seeds": list(seeds), "main": main, "horizons": {}}
     for h in HORIZONS:
         inside, moves, target = chosen_windows(owner, positions, rows, h)
         block = {}
@@ -97,30 +100,29 @@ def combine_runs(folder, seeds):
             truth = positions[target[keep]][:, columns]
 
             def squares(guess, truth=truth, columns=columns):
-                return ((guess[:, columns] - truth) ** 2).sum(1)
+                return ((guess[:, columns] - truth) ** 2).sum(-1)
 
-            real, shuffled, wrong = (
+            def rms(squared):
+                return round(float(1000 * np.sqrt(squared.mean() / 3)), 2)
+
+            candidate, baseline, wrong = (
                 np.stack([squares(r[f"{way}_{h}"][keep]) for r in runs])
-                for way in ("real", "shuffled", "real_wrong_actions")
+                for way in ("candidate", "baseline", "wrong_actions")
             )
             block[part] = {"windows": int(keep.sum())}
-            block[part] |= combine(real, shuffled, owner[rows[keep]])
-            for label, value in (
-                ("wrong_actions_mm", wrong),
-                (
-                    "stays_still_mm",
-                    np.stack([squares(r["reader"][rows[keep]]) for r in runs]),
-                ),
-                (
-                    "reader_on_true_future_mm",
-                    np.stack([squares(r["reader"][target[keep]]) for r in runs]),
-                ),
-            ):
-                block[part][label] = np.round(
-                    1000 * np.sqrt(value.mean(1) / 3), 2
-                ).tolist()
+            block[part] |= combine(candidate, baseline, owner[rows[keep]])
+            block[part] |= {
+                "wrong_actions_mm": [rms(w) for w in wrong],
+                # Where the object already is. No model and no reader are involved.
+                "stays_still_mm": rms(squares(positions[rows[keep]])),
+                # The least error that a forecast read by this reader can show.
+                "reader_mm": {
+                    arm: rms(squares(runs[0][f"reader_{arm}"][target[keep]]))
+                    for arm in ("candidate", "baseline")
+                },
+            }
         report["horizons"][str(h)] = block
-    report["uses_actions_across_seeds"] = holds(report["horizons"]["10"]["bowl_moving"])
+    report["better"] = better(report["horizons"][str(main)]["bowl_moving"])
     path = folder / "seeds.json"
     finish(path, lambda target: target.write_text(json.dumps(report, indent=1)))
     return path

@@ -234,6 +234,9 @@ async def message(e, t, kind, role, script=None):
             "negotiation",
             "remaining_rates",
             "stage",
+            "choices",
+            "estimate",
+            "plan",
         )
         if k in r
     }

@@ -117,9 +117,29 @@ const assert = require("node:assert/strict");
       await p.getByLabel("GPU limit in minutes").fill("60");
       assert.ok(await begin.isDisabled());
       await p.getByText(/will shorten the training/).waitFor({ timeout: 3000 });
+      // The controller explains a comparison before anything can start.
+      const compare = p.getByLabel("Compare", { exact: true });
+      await compare.selectOption("encoder");
+      await p
+        .getByText(/with DINOv2 than with V-JEPA 2\?/)
+        .waitFor({ timeout: 3000 });
+      await p.getByText(/bowl error 25 steps ahead/).waitFor({ timeout: 3000 });
+      await compare.selectOption("history");
+      await p.getByText(/^Choose what the new version/).waitFor({
+        timeout: 3000,
+      });
+      assert.ok(await begin.isDisabled());
+      await p.getByLabel("New version", { exact: true }).fill("9");
+      await p.getByText(/must be from 1 to 5/).waitFor({ timeout: 3000 });
+      await p.getByLabel("New version", { exact: true }).fill("5");
+      await p
+        .getByText(/with 5 past frames than with 3 past frames\?/)
+        .waitFor({ timeout: 3000 });
+      await compare.selectOption("actions");
       await p
         .getByLabel("Recordings", { exact: true })
         .selectOption("practice");
+      await p.getByText(/doesn't use the GPU/).waitFor({ timeout: 3000 });
       await begin.click();
       await p.getByText("Improvement confirmed").waitFor({ timeout: 60000 });
       await p.getByText("What the agents said").click();
@@ -137,6 +157,33 @@ const assert = require("node:assert/strict");
         0,
       );
       await p.screenshot({ path: ".test-world-study.png", fullPage: true });
+      // The same page shows two encoders, each with its own position reader.
+      await p.getByText("New study", { exact: true }).click();
+      await p
+        .getByLabel("Recordings", { exact: true })
+        .selectOption("practice");
+      await compare.selectOption("encoder");
+      await p
+        .getByText(/with Encoder B \(blurred\) than with/)
+        .waitFor({ timeout: 3000 });
+      await begin.click();
+      await p
+        .getByText("Better with Encoder A (sharp)", { exact: true })
+        .waitFor({ timeout: 60000 });
+      await p
+        .getByRole("button", { name: "Show its forecasts", exact: true })
+        .first()
+        .click();
+      await p
+        .getByText(/^The model using Encoder A \(sharp\) predicted/)
+        .waitFor({ timeout: 10000 });
+      await p.getByText(/^Each encoder has its own/).waitFor({ timeout: 3000 });
+      await p.getByLabel("Starting moment", { exact: true }).fill("10");
+      await p.getByLabel("Forecast length", { exact: true }).fill("5");
+      assert.equal(await figure("Prediction error, per axis"), "7.0 mm");
+      await button("Encoder A (sharp)");
+      assert.equal(await figure("Prediction error, per axis"), "2.0 mm");
+      await p.screenshot({ path: ".test-world-encoders.png", fullPage: true });
       await button("Back to the saved result");
       await p
         .getByText("Claim accepted, with limits")

@@ -1,9 +1,11 @@
-"""Recompute reported errors from saved arrays. Shares no code with training.
+"""Recompute reported errors from saved arrays. Shares no code with training or scoring.
 
-True positions come from the rendered files, not from the predictions file. Also reports
-how far the bowl really moves at each horizon, next to the reader's own error. A forecast
-cannot be shown to beat "the bowl stays still" where the reader's error is the larger one.
-Exits with an error if any recomputed number differs from the report.
+True positions come from the prepared recordings, not from the forecasts file. A sample of the
+forecasts is also rebuilt from the saved weights, and read again with the saved position
+readers, so the numbers are tied to the models and not only to each other.
+
+    check_result   every check on a finished study. The recheck job calls it
+    main           the earlier comparison of 8x8 and 16x16 patches
 """
 
 import argparse
@@ -16,6 +18,8 @@ import statistics
 from pathlib import Path
 
 import numpy as np
+
+from worldmodel.datasets import ENCODERS
 
 HORIZONS = (1, 5, 10, 25)
 MOVED = 0.005
@@ -35,85 +39,50 @@ def moving(path, horizon):
     return [t for t in range(last) if math.fsum(steps[t : t + horizon]) > MOVED]
 
 
-def windows(root, saved):
-    """Every scored validation window as (recording, start, horizon, moving, true path)."""
-    demos = json.loads((root / "manifest.json").read_text())["demos"]
-    order = [
-        n for s in ("train", "validation") for n in demos if demos[n]["split"] == s
-    ]
-    first = 0
-    for name in order:
-        with np.load(root / "frames" / f"{name}.npz") as frames:
-            path = np.hstack([frames["arm"], frames["bowl"]])
-        if demos[name]["split"] == "validation":
-            for h in HORIZONS:
-                moves = set(moving(path[:, 3:], h))
-                # Two earlier frames are needed as history.
-                for t in range(2, len(path) - h):
-                    yield name, first + t, h, t in moves, path[t], path[t + h]
-        first += len(path)
+def recordings(root, known, split):
+    """Names and true paths (arm, then bowl) of one split, in the recorded order."""
+    for name, record in known["demos"].items():
+        if record["split"] == split:
+            with np.load(root / "frames" / f"{name}.npz") as frames:
+                yield name, np.hstack([frames["arm"], frames["bowl"]])
 
 
-PARTS = {
-    "bowl_moving": ("bowl_moving_mm", slice(3, 6)),
-    "bowl_still": ("bowl_still_mm", slice(3, 6)),
-    "arm": ("arm_mm", slice(0, 3)),
-}
-WAYS = ("real", "shuffled", "real_wrong_actions")
-# Other errors that a three-seed result reports, and the forecast each belongs to.
-SHOWN = {
-    "wrong_actions_mm": "real_wrong_actions",
-    "stays_still_mm": "stays_still_read",
-    "reader_on_true_future_mm": "reader_on_true_future",
-}
+def windows(root, known, first):
+    """Every scored window as (recording, row, horizon, moving, true now, true later)."""
+    base = 0
+    for name, path in recordings(root, known, "validation"):
+        for h in HORIZONS:
+            moves = set(moving(path[:, 3:], h))
+            for t in range(first, len(path) - h):
+                yield name, base + t, h, t in moves, path[t], path[t + h]
+        base += len(path)
+
+
+PARTS = {"bowl_moving": slice(3, 6), "bowl_still": slice(3, 6), "arm": slice(0, 3)}
+ARMS = ("candidate", "baseline")
+WAYS = (*ARMS, "wrong_actions")
 T_TWO_SIDED = 4.303  # 95% for three seeds
 
 
-def tally_forecasts(root, folder, seed):
-    """Squared error and count as {part: {horizon: {forecast: {recording: [sum, count]}}}}."""
+def tally_forecasts(root, known, folder, seed, first):
+    """Squared error and count as {part: {horizon: {way: {recording: [sum, count]}}}}."""
     with np.load(folder / f"forecasts-{seed}.npz") as file:
         saved = {k: file[k] for k in file.files}
     where = {int(row): i for i, row in enumerate(saved["rows"])}
     tally = {part: {h: {} for h in HORIZONS} for part in PARTS}
-    for name, row, h, moves, now, later in windows(root, saved):
+    for name, row, h, moves, now, later in windows(root, known, first):
         guesses = {w: saved[f"{w}_{h}"][where[row]] for w in WAYS}
-        guesses["stays_still_true"] = now
-        guesses["stays_still_read"] = saved["reader"][row]
-        guesses["reader_on_true_future"] = saved["reader"][row + h]
+        guesses["stays_still"] = now
+        guesses |= {f"reader_{a}": saved[f"reader_{a}"][row + h] for a in ARMS}
         for part in ("arm", "bowl_moving" if moves else "bowl_still"):
-            columns = PARTS[part][1]
             for way, guess in guesses.items():
                 cell = tally[part][h].setdefault(way, {}).setdefault(name, [0.0, 0])
                 cell[0] += sum(
                     (float(a) - float(b)) ** 2
-                    for a, b in zip(guess[columns], later[columns], strict=True)
+                    for a, b in zip(guess[PARTS[part]], later[PARTS[part]], strict=True)
                 )
                 cell[1] += 3
     return tally
-
-
-def check_forecasts(root, folder, seed):
-    """Recompute every position error of one seed. Returns the numbers that differ."""
-    report = json.loads((folder / f"forecasts-{seed}.json").read_text())
-    wrong = []
-    for part, table in tally_forecasts(root, folder, seed).items():
-        for h, rows in table.items():
-            block = report["horizons"][str(h)]
-            claimed = block[PARTS[part][0]]
-            counted = {
-                "arm": block["windows"],
-                "bowl_moving": block["moving_windows"],
-                "bowl_still": block["windows"] - block["moving_windows"],
-            }[part]
-            count = sum(c for _, c in rows["real"].values()) // 3
-            if count != counted:
-                wrong.append([seed, part, h, "windows", counted, count])
-            for way, cells in rows.items():
-                total, size = (sum(c[i] for c in cells.values()) for i in (0, 1))
-                found = 1000 * math.sqrt(total / size)
-                if not abs(found - claimed[way]) <= 0.0051:
-                    wrong.append([seed, part, h, way, claimed[way], round(found, 3)])
-    return wrong
 
 
 def plausible(drawn, end, share, room=0.015):
@@ -128,87 +97,73 @@ def plausible(drawn, end, share, room=0.015):
     return under <= share + room and upto >= share - room
 
 
-def check_seeds(root, folder, draws=4000):
+def check_seeds(root, known, folder, first, main, draws=4000):
     """Recompute the three-seed errors, intervals and decision. Returns what differs."""
     report = json.loads((folder / "seeds.json").read_text())
-    runs = [tally_forecasts(root, folder, seed) for seed in report["seeds"]]
-    wrong = []
+    runs = [
+        tally_forecasts(root, known, folder, seed, first) for seed in report["seeds"]
+    ]
+    wrong = [] if report["main"] == main else [["main", report["main"], main]]
     for h, part in ((h, part) for h in HORIZONS for part in PARTS):
         block = report["horizons"][str(h)][part]
-        pairs = [
-            (
-                list(run[part][h]["real"].values()),
-                list(run[part][h]["shuffled"].values()),
-            )
-            for run in runs
-        ]
-        others = {
-            name: [
-                1000
-                * math.sqrt(math.fsum(c[0] for c in cells) / sum(c[1] for c in cells))
-                for cells in (run[part][h][way].values() for run in runs)
-            ]
-            for name, way in SHOWN.items()
-        }
+        cells = [run[part][h] for run in runs]
+        everyone = list(cells[0]["candidate"])
 
-        def gap(pick, pairs=pairs):
-            errors = [
-                [
-                    1000
-                    * math.sqrt(
-                        sum(arm[i][0] for i in pick) / sum(arm[i][1] for i in pick)
-                    )
-                    for arm in pair
-                ]
-                for pair in pairs
-            ]
-            return errors, [real - other for real, other in errors]
+        def error(run, way, pick=everyone, cells=cells):
+            total, count = (sum(cells[run][way][n][i] for n in pick) for i in (0, 1))
+            return 1000 * math.sqrt(total / count)
 
-        count = sum(c[1] for c in runs[0][part][h]["real"].values()) // 3
+        def leads(pick=everyone, error=error):
+            return [
+                error(run, "baseline", pick) - error(run, "candidate", pick)
+                for run in range(len(runs))
+            ]
+
+        count = sum(c for _, c in cells[0]["candidate"].values()) // 3
         if count != block["windows"]:
             wrong.append([h, part, "windows", block["windows"], count])
-        everyone = range(len(pairs[0][0]))
-        errors, differences = gap(everyone)
-        for label, claimed, values in (
-            ("real_mm", block["real_mm"], [e[0] for e in errors]),
-            ("shuffled_mm", block["shuffled_mm"], [e[1] for e in errors]),
-            ("difference_mm", block["difference_mm"], differences),
-            *((name, block[name], values) for name, values in others.items()),
-        ):
-            for seed, a, b in zip(report["seeds"], claimed, values, strict=True):
+        mine = leads()
+        found = {f"{w}_mm": [error(i, w) for i in range(len(runs))] for w in WAYS}
+        found["lead_mm"] = mine
+        middle, spread = statistics.fmean(mine), statistics.stdev(mine)
+        reach = T_TWO_SIDED * spread / math.sqrt(len(mine))
+        found["mean_lead_mm"], found["sd_between_seeds"] = [middle], [spread]
+        found["interval_over_seeds"] = [middle - reach, middle + reach]
+        found["stays_still_mm"] = [error(0, "stays_still")]
+        found["reader_mm"] = [error(0, f"reader_{a}") for a in ARMS]
+        for label, values in found.items():
+            claimed = block[label]
+            if isinstance(claimed, dict):
+                claimed = [claimed[a] for a in ARMS]
+            claimed = claimed if isinstance(claimed, list) else [claimed]
+            for i, (a, b) in enumerate(zip(claimed, values, strict=True)):
                 if not abs(a - b) <= 0.0051:
-                    wrong.append([h, part, label, seed, a, round(b, 3)])
-        middle, spread = statistics.fmean(differences), statistics.stdev(differences)
-        reach = T_TWO_SIDED * spread / math.sqrt(len(differences))
-        for label, claimed, value in (
-            ("mean_difference_mm", block["mean_difference_mm"], middle),
-            ("sd_between_seeds", block["sd_between_seeds"], spread),
-            ("low over seeds", block["interval_over_seeds"][0], middle - reach),
-            ("high over seeds", block["interval_over_seeds"][1], middle + reach),
-        ):
-            if not abs(claimed - value) <= 0.0051:
-                wrong.append([h, part, label, claimed, round(value, 3)])
+                    wrong.append([h, part, label, i, a, round(b, 3)])
         rng = random.Random(7)
         means = sorted(
-            math.fsum(gap(rng.choices(everyone, k=len(everyone)))[1]) / len(runs)
+            math.fsum(leads(rng.choices(everyone, k=len(everyone)))) / len(runs)
             for _ in range(draws)
         )
-        ends = block["interval_over_demonstrations"]
+        ends = block["interval_over_recordings"]
         if not all(
             plausible(means, end, q)
             for end, q in zip(ends, (0.025, 0.975), strict=True)
         ):
             wrong.append([h, part, "interval", ends, means[0], means[-1]])
-        if h == 10 and part == "bowl_moving":
+        if h == main and part == "bowl_moving":
             # The ends were checked just above, so the rule can be applied to them.
-            decision = all(d < 0 for d in differences) and ends[1] < 0
-    if decision != report["uses_actions_across_seeds"]:
-        wrong.append(["decision", report["uses_actions_across_seeds"], decision])
+            decision = None
+            if all(v > 0 for v in mine) and ends[0] > 0:
+                decision = "candidate"
+            elif all(v < 0 for v in mine) and ends[1] < 0:
+                decision = "baseline"
+    if decision != report["better"]:
+        wrong.append(["decision", report["better"], decision])
     return wrong
 
 
 def next_frame(w, frames, actions, heads):
-    """The network written out again from its weights, without the training code."""
+    """The world model written out again from its weights, without the training code."""
     from torch.nn import functional as F
 
     def line(name, x):
@@ -242,116 +197,197 @@ def next_frame(w, frames, actions, heads):
     return frames[:, -1] + line("outputs", norm("norm", x[:, -cells:]))
 
 
-def prepared(root):
-    """Scaled 8x8 features of validation recordings, and every scaled action.
+def positions(state, raw):
+    """The position readers written out again. raw is (n, 64, width), before any scaling."""
+    import torch
 
-    Scaling uses training recordings only. Worked out here again, in one pass over the files.
-    """
-    demos = json.loads((root / "manifest.json").read_text())["demos"]
+    own = {k: v.double() for k, v in state["scaling"].items()}
+    cells = (torch.from_numpy(raw).double() - own["mean"]) / own["scale"]
+    line = (torch.arange(8).double() + 0.5) / 4 - 1
+    spots = torch.cartesian_prod(line, line)
+    total = 0
+    for net in state["nets"]:
+        net = {k: v.double() for k, v in net.items()}
+
+        def linear(name, x, net=net):
+            return x @ net[f"{name}.weight"].T + net[f"{name}.bias"]
+
+        x = linear("inputs", cells) + linear("place", spots)
+        gelu = torch.nn.functional.gelu
+        share = linear("score.1", gelu(x)).exp()
+        share = share / share.sum(1, keepdim=True)
+        seen = torch.cat([x, spots.expand(len(x), 64, 2)], dim=-1)
+        flat = (share.transpose(1, 2) @ seen).reshape(len(x), -1)
+        total = total + linear("head.2", gelu(linear("head.0", flat)))
+    guess = total / len(state["nets"]) * state["spread"] + state["centre"]
+    return guess.numpy()
+
+
+def pooled(path):
+    raw = np.load(path).astype(np.float32)
+    n, _, width = raw.shape
+    return raw.reshape(n, 8, 2, 8, 2, width).mean((2, 4)).reshape(n, 64, width)
+
+
+def spread_of(parts):
+    """Mean and standard deviation of each column, in one pass over (rows, columns) arrays."""
     total = squares = count = 0
-    actions, known, held, first = [], 0, {}, 0
-    for split in ("train", "validation"):
-        for name, record in demos.items():
-            if record["split"] != split:
-                continue
-            raw = np.load(root / "features" / f"{name}.npy").astype(np.float32)
-            n, _, width = raw.shape
-            cells = raw.reshape(n, 8, 2, 8, 2, width).mean((2, 4)).reshape(n, 64, width)
-            with np.load(root / "frames" / f"{name}.npz") as frames:
-                actions.append(frames["actions"])
-            if split == "train":
-                flat = cells.reshape(-1, width).astype(np.float64)
-                total, squares = total + flat.sum(0), squares + (flat**2).sum(0)
-                count, known = count + len(flat), known + n
-            else:
-                held[first] = cells
-            first += n
+    for part in parts:
+        flat = part.reshape(-1, part.shape[-1]).astype(np.float64)
+        total, squares = total + flat.sum(0), squares + (flat**2).sum(0)
+        count += len(flat)
     mean = total / count
-    spread = np.sqrt((squares - count * mean**2) / (count - 1))
-    moves = np.concatenate(actions).astype(np.float64)
-    wide = np.maximum(moves[:known].std(0, ddof=1), 1e-6)
-    moves = (moves - moves[:known].mean(0)) / wide
-    scaled = {k: ((v - mean) / spread).astype(np.float32) for k, v in held.items()}
-    return scaled, moves.astype(np.float32)
+    return mean, np.sqrt((squares - count * mean**2) / (count - 1))
 
 
-def check_features(root, folder, seeds, heads, sample=24, room=0.03):
+class Prepared:
+    """Raw features and actions, and how each model's training recordings were scaled."""
+
+    def __init__(self, root, known):
+        self.root, self.known = root, known
+        self.split = {
+            s: [n for n, r in known["demos"].items() if r["split"] == s]
+            for s in ("train", "validation")
+        }
+        self.kept = {}
+
+    def features(self, encoder, name):
+        return pooled(self.root / ENCODERS[encoder].folder / f"{name}.npy")
+
+    def actions(self, name):
+        with np.load(self.root / "frames" / f"{name}.npz") as frames:
+            return frames["actions"].astype(np.float64)
+
+    def learned(self, version, seed):
+        """Training recordings of one model. Worked out here again."""
+        names = sorted(self.split["train"])
+        random.Random(f"recordings {seed}").shuffle(names)
+        return tuple(sorted(names[: version["recordings"]]))
+
+    def scaled(self, version, seed):
+        """Validation features by first row, every validation action, and the scaling."""
+        names, encoder = self.learned(version, seed), version["encoder"]
+        if (encoder, names) not in self.kept:
+            mean, wide = spread_of(self.features(encoder, n) for n in names)
+            level, reach = spread_of(self.actions(n) for n in names)
+            reach, base, held, moves = np.maximum(reach, 1e-6), 0, {}, []
+            for name in self.split["validation"]:
+                cells = self.features(encoder, name)
+                held[base] = ((cells - mean) / wide).astype(np.float32)
+                moves.append((self.actions(name) - level) / reach)
+                base += len(cells)
+            moves = np.concatenate(moves).astype(np.float32)
+            # Only the newest is kept, because real features are large.
+            self.kept = {(encoder, names): (held, moves, mean, wide)}
+        return self.kept[encoder, names]
+
+
+def check_models(root, known, folder, seeds, versions, first, heads, sample=24):
     """Rebuild a sample of forecasts from the saved weights. Returns what differs.
 
-    This also shows that the forecasts came from these weights. Training used half precision
-    on a GPU and this does not, so a small relative gap is expected.
+    This shows that the forecasts came from these weights and that the positions were read by the
+    saved readers. Training used half precision on a GPU and this does not, so a small gap is
+    expected. Also returns the largest relative gap in features and the largest in millimetres.
     """
     import torch
 
-    held, moves = prepared(root)
-    wrong, largest = [], 0.0
-    for seed in seeds:
+    data = Prepared(root, known)
+    wrong, largest, furthest = [], 0.0, 0.0
+    readers = {}
+    for encoder in sorted({v["encoder"] for v in versions.values()}):
+        file = folder / f"reader-{encoder}.pt"
+        state = torch.load(file, map_location="cpu", weights_only=True)
+        found = np.concatenate(
+            [
+                positions(state, data.features(encoder, n))
+                for n in data.split["validation"]
+            ]
+        )
+        gap = 1000 * float(np.abs(found - state["validation"].numpy()).max())
+        furthest = max(furthest, gap)
+        if gap > 1.5:
+            wrong.append(["reader", encoder, "validation", round(gap, 2)])
+        readers[encoder] = state
+    for arm, seed in ((a, s) for a in ARMS for s in seeds):
+        version = versions[arm]
+        past = version["history"]
+        held, moves, mean, wide = data.scaled(version, seed)
         with np.load(folder / f"forecasts-{seed}.npz") as file:
             saved = {k: file[k] for k in file.files}
+        reader = readers[version["encoder"]]
+        if not np.array_equal(saved[f"reader_{arm}"], reader["validation"].numpy()):
+            wrong.append([seed, arm, "reader"])
         report = json.loads((folder / f"forecasts-{seed}.json").read_text())
-        rows = saved["rows"]
+        rows, ends = saved["rows"], {b: b + len(v) for b, v in held.items()}
         half = len(rows) // 2 + 1
         pick = np.unique(np.linspace(0, len(rows) - 1, sample).astype(int))
         bases = np.array([max(b for b in held if b <= row) for row in rows[pick]])
+        if [min(r - b for r in rows if b <= r < ends[b]) for b in held] != [
+            first
+        ] * len(held):
+            wrong.append([seed, arm, "first window"])
         seen = np.stack(
-            [held[b][r - b - 2 : r - b + 1] for b, r in zip(bases, rows[pick])]
+            [held[b][r - b - past + 1 : r - b + 1] for b, r in zip(bases, rows[pick])]
         )
-        for way in WAYS:
+        file = folder / f"{arm}-{seed}.pt"
+        state = torch.load(file, map_location="cpu", weights_only=True)["model"]
+        for way in (arm,) if arm == "baseline" else (arm, "wrong_actions"):
             # Wrong actions come from the window half the list away.
-            origin = (
-                np.roll(rows, half)[pick] if way == "real_wrong_actions" else rows[pick]
-            )
-            state = torch.load(
-                folder / f"{'shuffled' if way == 'shuffled' else 'real'}-{seed}.pt",
-                map_location="cpu",
-                weights_only=True,
-            )["model"]
+            origin = (np.roll(rows, half) if way == "wrong_actions" else rows)[pick]
             recent = torch.from_numpy(seen)
             for step in range(1, max(HORIZONS) + 1):
-                line = np.minimum(
-                    origin[:, None] + np.arange(step - 3, step), len(moves) - 1
-                )
+                line = origin[:, None] + np.arange(step - past, step)
+                told = torch.from_numpy(moves[np.minimum(line, len(moves) - 1)])
                 with torch.inference_mode():
-                    made = next_frame(
-                        state, recent, torch.from_numpy(moves[line]), heads
-                    )
+                    made = next_frame(state, recent, told, heads)
                 recent = torch.cat([recent[:, 1:], made[:, None]], dim=1)
                 if step not in HORIZONS:
                     continue
-                stored = saved[f"features_{way}_{step}"][pick]
+                guess = positions(reader, made.numpy() * wide + mean)
                 for i, (b, r) in enumerate(zip(bases, rows[pick])):
-                    if r - b + step >= len(held[b]):
-                        if not np.isnan(stored[i]):
+                    stored = saved[f"features_{way}_{step}"][pick[i]]
+                    place = saved[f"{way}_{step}"][pick[i]]
+                    if r + step >= ends[b]:
+                        if not (np.isnan(stored) and np.isnan(place).all()):
                             wrong.append([seed, way, step, int(r), "past the end"])
                         continue
                     found = float(
                         ((made[i].numpy() - held[b][r - b + step]) ** 2).mean()
                     )
-                    largest = max(largest, abs(found - stored[i]) / found)
-                    if not abs(found - stored[i]) <= room * found:
-                        wrong.append([seed, way, step, int(r), float(stored[i]), found])
+                    gap = 1000 * float(np.abs(guess[i] - place).max())
+                    largest = max(largest, abs(found - stored) / found)
+                    furthest = max(furthest, gap)
+                    if not (abs(found - stored) <= 0.03 * found and gap <= 1.5):
+                        wrong.append([seed, way, step, int(r), float(stored), found])
         for h in HORIZONS:
-            for way in (*WAYS, "stays_still"):
-                values = saved[f"features_{way}_{h}"]
-                inside = ~np.isnan(saved[f"real_{h}"][:, 0])
-                found = math.fsum(float(v) for v in values[inside]) / inside.sum()
-                claimed = report["horizons"][str(h)]["feature_error"][way]
+            inside = ~np.isnan(saved[f"{arm}_{h}"][:, 0])
+            extra = ["wrong_actions"] if arm == "candidate" else []
+            for way in (arm, f"no_change_{arm}", *extra):
+                values = saved[f"features_{way}_{h}"][inside]
+                found = math.fsum(float(v) for v in values) / inside.sum()
+                claimed = report["feature_error"][str(h)][way]
                 if not abs(found - claimed) <= 0.0001:
                     wrong.append([seed, way, h, "mean", claimed, round(found, 5)])
-    return wrong, largest
+    return wrong, largest, furthest
 
 
-def check_result(root, folder, seeds, heads):
+def check_result(root, folder, seeds, versions, first, main, heads):
     """Every check on a finished result. Writes the receipt the export step needs."""
     checked = folder / "seeds-checked.json"
     checked.unlink(missing_ok=True)
-    wrong = [w for seed in seeds for w in check_forecasts(root, folder, seed)]
-    wrong += check_seeds(root, folder)
-    features, largest = check_features(root, folder, seeds, heads)
-    wrong += features
+    known = json.loads((folder / "data.json").read_text())
+    wrong = check_seeds(root, known, folder, first, main)
+    models, largest, furthest = check_models(
+        root, known, folder, seeds, versions, first, heads
+    )
+    wrong += models
     if not wrong:
         digest = hashlib.sha256((folder / "seeds.json").read_bytes()).hexdigest()
-        receipt = {"seeds_sha256": digest, "largest_feature_gap": round(largest, 5)}
+        receipt = {
+            "seeds_sha256": digest,
+            "largest_feature_gap": round(largest, 5),
+            "largest_position_gap_mm": round(furthest, 4),
+        }
         checked.write_text(json.dumps(receipt))
     return wrong
 
@@ -359,16 +395,8 @@ def check_result(root, folder, seeds, heads):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("folder")
-    parser.add_argument("--results", metavar="FOLDER", help="Check a three-seed result")
     args = parser.parse_args()
     root = Path(args.folder)
-    if args.results:
-        folder = Path(args.results)
-        seeds = json.loads((folder / "seeds.json").read_text())["seeds"]
-        wrong = [w for seed in seeds for w in check_forecasts(root, folder, seed)]
-        wrong += check_seeds(root, folder)
-        print(json.dumps({"mismatches": wrong}, indent=1))
-        raise SystemExit(bool(wrong))
     demos = json.loads((root / "manifest.json").read_text())["demos"]
     report = json.loads((root / "grid.json").read_text())
     saved = np.load(root / "grid_predictions.npz")

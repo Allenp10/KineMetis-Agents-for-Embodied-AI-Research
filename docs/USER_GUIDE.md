@@ -34,18 +34,23 @@ The adapter uses [Stable-Baselines3 PPO](https://stable-baselines3.readthedocs.i
 
 ## World model studies
 
-Open **World Models**, expand **New study** and choose the recordings. Real recordings use the GPU, so set a limit and tick the approval box. Practice recordings are made up, need no GPU and only show that the machinery works. Select **Start study**. Everything after that is automatic.
+Open **World Models**, expand **New study** and choose the recordings. Real recordings use the GPU, so set a limit and tick the approval box. Practice recordings are made up, need no GPU and only show that the machinery works.
 
-The engineer proposes the plan and the supervisor questions it before anything trains. Both follow fixed rules for now. An agent can use less than you allowed, never more. The controller then runs one job at a time and shows its progress. Before the agents review the result, and again before it is saved, the controller recomputes the errors from the saved paths.
+Then choose what to **Compare**. A study always trains two versions of a model that differ in one setting: real against shuffled actions, two encoders, two numbers of past frames, two training lengths or two amounts of training data. The form shows the exact question, the main measure and the time it needs before you start. Under **More settings** you can fix the settings that both versions share. What you leave open is up to the agents, within limits that the controller enforces. Select **Start study**. Everything after that is automatic.
+
+The engineer proposes the plan and the supervisor questions it before anything trains. Both follow fixed rules for now, and those rules only ever shorten the training to fit your GPU limit. No agent can change what you fixed, what is compared, the scoring or the limits. A plan that tries stops before anything runs. The controller then runs one job at a time and shows its progress. Before the agents review the result, and again before it is saved, the controller recomputes the errors from the saved paths.
 
 | What happens | What KineMetis does |
 | --- | --- |
 | Training is interrupted, or KineMetis is restarted | It continues from the last checkpoint, up to three times per job. After that it pauses and asks you. |
 | Another kind of job is interrupted, or training has no checkpoint yet | It pauses. Select **Resume** to run that job again. |
 | The GPU is busy | The study waits and says why. |
+| An encoder has not been [prepared](../worldmodel/README.md#prepare-an-encoder) for these recordings | It pauses before anything trains. Prepare it, then select **Resume**. |
 | The GPU limit is reached | It pauses and keeps its checkpoint. **Resume** allows the same amount again. |
 | A file, hash or number does not match its record | It stops without a finding. Start a new study. |
 | The result is negative or unclear | It is saved as it is. |
+
+Each encoder has its own position reader, which turns its features into positions. When you compare two encoders, the errors therefore cover predicting and reading positions together. The page shows how far off each reader is on its own.
 
 Select **Pause** to free the computer. Training continues later from its last checkpoint. **Cancel** ends the study. **Verify & export ZIP** repeats every check, then packs the finding, the scores, the job files and the code that ran. Trained models stay in the Linux environment.
 

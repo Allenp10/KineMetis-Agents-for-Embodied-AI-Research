@@ -2,8 +2,9 @@
 
 Runs in a Linux GPU environment and never imports `backend`. The plan is in
 [WORLD_MODELS_PLAN.md](../docs/WORLD_MODELS_PLAN.md) and measured results are in
-[PROGRESS.md](../PROGRESS.md). One world model and its shuffled-action control have been
-trained with three seeds each. KineMetis can now run that study by itself. There is no planner yet.
+[PROGRESS.md](../PROGRESS.md). A study compares two versions of a world model that differ in one
+setting, with three seeds each, and KineMetis runs it by itself. So far only real against shuffled
+actions has been run on real recordings. There is no planner yet.
 
 ## Pinned inputs
 
@@ -11,6 +12,7 @@ trained with three seeds each. KineMetis can now run that study by itself. There
 |---|---|---|
 | LIBERO demonstrations, one task (Apache 2.0) | `yifengzhu-hf/LIBERO-datasets` at `f13aa24a3da8c43c7225569f28c562979fa0e35a` | `75ede0cf5fbfc925093671b55032ad80f1b1f1cf35442ec6c663460d37d3e0b3` |
 | V-JEPA 2 ViT-L weights (MIT) | `facebook/vjepa2-vitl-fpc64-256` at `b3c1679b7c34d3255ef3547f27c7b226aefab26f` | `25466aef85727d16546c6cf8c99f12fcfad9cbca8225d45f23685e2e025b786b` |
+| DINOv2 ViT-L weights (Apache 2.0), not downloaded yet | `facebook/dinov2-large` at `47b73eefe95e8d44ec3623f8890bd894b6ea2d6c` | `399fba97a95f22c36834418bc69373364a99af3a1153da1c0fb31db567c92e23` |
 
 The task is `pick_up_the_black_bowl_from_table_center_and_place_it_on_the_plate`.
 Packages are those of the LIBERO runner, plus `h5py` 3.16.0.
@@ -22,20 +24,40 @@ Packages are those of the LIBERO runner, plus `h5py` 3.16.0.
 - **Images.** Stored images and fresh simulator renders are both upside down. Flip them
   vertically only. Rotating by 180 degrees also mirrors the scene.
 - **Precision.** Run the encoder in `float32`. Half precision changed patch features, and
-  `bfloat16` changed them badly.
+  `bfloat16` changed them badly. There is one exception that earlier notes missed: on NVIDIA GPUs,
+  PyTorch keeps only about three digits in an encoder's first layer unless told otherwise. All
+  V-JEPA 2 features so far were made that way, and results stand. `encode --device cpu` imitates it.
+  Features from the processor then differ by 0.015%, against 3% without it.
 - **Jumping to a state.** Setting a simulator state does not reset the arm controller. Reload
   the scene first, or the next step can be wrong by about a centimetre.
 - **Grid.** Use 8x8 patches. 16x16 did not locate the bowl meaningfully better.
 - **One-step bowl error.** Do not use it to judge a model. The position reader is less accurate
   than the movement it would measure.
+- **Position reader.** It turns features into arm and bowl positions, so it limits what any study
+  can show. Each encoder gets its own, made in the same way before any model is trained. It learns
+  from the training recordings and from extra simulator pictures with known positions.
 - **Test data.** `Demos` refuses to open the test split.
 
 ## Run a study
 
 KineMetis runs the whole three-seed study from one request on the **World Models** page, the
-[command line or MCP](../docs/MCP_CLI.md#run-a-world-model-study). It checks the recordings, trains
-both models for each seed, scores them, rechecks every error with separate code and writes the
-forecasts. Then the engineer and supervisor review the result.
+[command line or MCP](../docs/MCP_CLI.md#run-a-world-model-study). It checks the recordings, makes
+the position reader, trains both models for each seed, scores them, rechecks every error with
+separate code and writes the forecasts. Then the engineer and supervisor review the result.
+
+| Setting | Values for `table_center` | Usual |
+|---|---|---|
+| Actions | The recorded ones, or whole windows from other moments (`shuffled`) | Recorded |
+| Encoder | `vjepa2`, `dinov2` | `vjepa2` |
+| Past frames | 1 to 5 | 3 |
+| Training updates | 100 to 4,000 | 2,000 |
+| Training recordings | 4 to 34. Smaller sets are part of the larger ones. | 34 |
+
+Exactly one setting differs between the two versions. The limits are in `datasets.py`, and the
+controller enforces them. Network size, scoring, data splits and the position reader are fixed, and
+no agent can change them. The main measure is the moving bowl's error after 10 steps for actions
+and after 25 steps for every other comparison. One version counts as better only if it wins in all
+three seeds and the 95% range of its average lead excludes zero.
 
 Each step is one job that runs here through `run.sh` and `job.py`:
 
@@ -62,8 +84,26 @@ python3.12 -m venv ~/kinemetis-wm/venv
 ```
 
 `python scripts/world_study_check.py` then proves the whole path with a real controller. It kills
-training and the controller halfway, changes a finished model, and checks a case where nothing
-should be found.
+training and the controller halfway, changes a finished model, checks a case where nothing should
+be found, compares a good encoder with a blurred one, and checks that settings chosen by an agent
+are the ones that run.
+
+## Prepare an encoder
+
+An encoder needs its features of every recording and of the extra pictures. Until both exist, a
+study that uses it pauses before training and says so. Rendering the pictures takes about five
+minutes and encoding everything on the processor about an hour. No GPU is needed.
+
+```bash
+sh worldmodel/run.sh worldmodel.extra DEMOS.hdf5 DATA --bddl TASK.bddl --part 0 --parts 2
+sh worldmodel/run.sh worldmodel.extra DEMOS.hdf5 DATA --bddl TASK.bddl --part 1 --parts 2
+sh worldmodel/run.sh worldmodel.prepare encode DEMOS.hdf5 DATA --encoder dinov2 --models MODELS --device cpu
+sh worldmodel/run.sh worldmodel.prepare check DEMOS.hdf5 DATA --encoder dinov2 --models MODELS --device cpu
+```
+
+`MODELS` is the folder that holds `vjepa2-vitl-fpc64-256` and `dinov2-large`. `encode` refuses weights
+whose hash differs from the table above. Each encoder has its own folder and record, so adding one
+changes no other file.
 
 ## Commands
 
@@ -75,20 +115,18 @@ sh worldmodel/run.sh worldmodel.contract check DEMOS.hdf5 TASK.bddl DATA
 sh worldmodel/run.sh worldmodel.contract judge DATA/contract.json
 sh worldmodel/run.sh worldmodel.replay DEMOS.hdf5 TASK.bddl --part 0 --parts 4
 sh worldmodel/run.sh worldmodel.prepare render DEMOS.hdf5 DATA --bddl TASK.bddl --part 0 --parts 2
-sh worldmodel/run.sh worldmodel.prepare encode DEMOS.hdf5 DATA --model MODEL_FOLDER
-sh worldmodel/run.sh worldmodel.prepare check DEMOS.hdf5 DATA --model MODEL_FOLDER
+sh worldmodel/run.sh worldmodel.prepare encode DEMOS.hdf5 DATA --encoder vjepa2 --models MODELS
+sh worldmodel/run.sh worldmodel.prepare check DEMOS.hdf5 DATA --encoder vjepa2 --models MODELS
 sh worldmodel/run.sh worldmodel.export camera DEMOS.hdf5 DATA --bddl TASK.bddl
 sh worldmodel/run.sh worldmodel.readout DATA
 sh worldmodel/run.sh worldmodel.verify DATA
 sh worldmodel/run.sh worldmodel.dynamics time DATA --updates 200
-sh worldmodel/run.sh worldmodel.verify DATA --results RESULTS
-sh worldmodel/run.sh worldmodel.export build table_center DATA RESULTS OUTPUT
 sh worldmodel/run.sh pytest -q --noconftest tests/test_worldmodel.py
 ```
 
 A study on real recordings needs a robot data check that passed, so run `contract check` before it.
-The `verify --results` and `export build` commands work on any finished three-seed result. Studies
-run them by themselves.
+`readout` and `verify` belong to the earlier comparison of 8x8 and 16x16 patches. Studies score,
+recheck and export by themselves.
 
 The World Models page first shows the saved result in `.local/world-models/table_center`. Set
 `WORLD_MODELS_DIR` to use another folder. **Show its forecasts** switches the page to a study.

@@ -3,20 +3,24 @@
     practice         an arm follows its actions and carries the bowl, so actions should help
     practice_random  the same motion, but the saved actions are unrelated random numbers
 
-The first has a known answer, and so does the second: no improvement. Nothing here says
-anything about a real robot.
+There are two made-up encoders. "sharp" shows where things are. "blurred" shows it with a large
+error in every frame, so a model that uses it should predict worse. So three comparisons have a
+known answer, and one of them is no improvement. Nothing here says anything about a real robot.
 """
 
+import hashlib
 import json
 from pathlib import Path
 
 import numpy as np
 
 from worldmodel.data import split_demos, split_digest
+from worldmodel.datasets import ENCODERS
 from worldmodel.export import project
 from worldmodel.prepare import finish, sha256
 
-RECORDINGS, STEPS, WIDTH, SIZE = 34, 66, 16, 64
+RECORDINGS, STEPS, WIDTH, SIZE, PICTURES = 34, 66, 16, 64, 20
+BLUR = 0.15  # a typical error, as a share of REACH
 REACH = 0.25  # metres from the middle of the table to the edge of the image
 CAMERA = {
     "position": [0.0, 0.0, 2.0],
@@ -65,8 +69,11 @@ def bump(points, spots, width):
     return np.exp(-(flat**2).sum(-1) / (2 * width**2))
 
 
-def features(arm, bowl, texture, rng):
+def features(arm, bowl, texture, rng, blur=0.0):
     """Patch features on a 16x16 grid: both positions, a picture of them, fixed texture."""
+    if blur:
+        # One error for the whole frame, so averaging over patches cannot remove it.
+        arm, bowl = (p + rng.normal(0, blur * REACH, p.shape) for p in (arm, bowl))
     line = (np.arange(16) + 0.5) / 8 - 1
     spots = np.stack(np.meshgrid(line, line, indexing="ij"), -1).reshape(-1, 2)
     shown = np.stack([bump(arm, spots, 0.3), bump(bowl, spots, 0.3)], axis=-1)
@@ -76,6 +83,18 @@ def features(arm, bowl, texture, rng):
     still = np.broadcast_to(texture, (len(arm), 256, WIDTH - 8))
     made = np.concatenate([known, shown, still], axis=-1)
     return (made + rng.normal(0, 0.01, made.shape)).astype(np.float16)
+
+
+def scattered(rng):
+    """Positions for extra pictures, like the ones that recordings contain."""
+    arm = np.column_stack(
+        [rng.uniform(-0.2, 0.2, (PICTURES, 2)), rng.uniform(0, 0.2, PICTURES)]
+    )
+    bowl = np.column_stack(
+        [rng.uniform(-0.2, 0.2, (PICTURES, 2)), np.full(PICTURES, 0.02)]
+    )
+    bowl[::2] = arm[::2]  # Held in every second picture.
+    return arm, bowl
 
 
 def images(arm, bowl):
@@ -97,43 +116,78 @@ def write(root, kind):
         return
     # Nothing may be read from a half-replaced dataset.
     made.unlink(missing_ok=True)
-    (root / "frames").mkdir(parents=True, exist_ok=True)
-    (root / "features").mkdir(exist_ok=True)
+    encoders = {"sharp": 0.0, "blurred": BLUR}
+    folders = {k: ENCODERS[k].folder for k in encoders}
+    for folder in ("frames", *folders.values()):
+        (root / folder).mkdir(parents=True, exist_ok=True)
+        (root / "extra" / folder).mkdir(parents=True, exist_ok=True)
     splits = split_demos([f"demo_{i}" for i in range(RECORDINGS)])
     texture = np.random.default_rng(99).normal(0, 0.3, (256, WIDTH - 8))
-    records = {}
+    records, pictures = {}, {}
+    hashes = {k: {"demos": {}, "extra": {}} for k in encoders}
+
+    def store(path, tokens):
+        def save(part):
+            with open(part, "wb") as out:
+                np.save(out, tokens)
+
+        finish(path, save)
+        return sha256(path)
+
+    def keep(path, **saved):
+        finish(path, lambda part: np.savez_compressed(part, **saved))
+        return sha256(path)
+
     for split in ("train", "validation"):
         for name in splits[split]:
-            rng = np.random.default_rng([2027, int(name[5:])])
+            number = int(name[5:])
+            rng = np.random.default_rng([2027, number])
             actions, arm, bowl = motion(rng)
             tokens = features(arm, bowl, texture, rng)
             if kind == "practice_random":
                 actions = rng.uniform(-1, 1, actions.shape)
                 actions[:, 6] = np.sign(actions[:, 6])
-            frames = root / "frames" / f"{name}.npz"
-            saved = {"frames": images(arm, bowl), "actions": actions}
-            saved |= {"arm": arm, "bowl": bowl}
-            finish(frames, lambda part, saved=saved: np.savez_compressed(part, **saved))
-            target = root / "features" / f"{name}.npy"
-
-            def store(part, tokens=tokens):
-                with open(part, "wb") as out:
-                    np.save(out, tokens)
-
-            finish(target, store)
-            records[name] = {
-                "split": split,
-                "steps": STEPS,
-                "frames_sha256": sha256(frames),
-                "features_sha256": sha256(target),
-            }
+            records[name] = {"split": split, "steps": STEPS}
+            records[name]["frames_sha256"] = keep(
+                root / "frames" / f"{name}.npz",
+                frames=images(arm, bowl),
+                actions=actions,
+                arm=arm,
+                bowl=bowl,
+            )
+            # Separate draws, so the first encoder's numbers never depend on the second.
+            other = np.random.default_rng([2028, number])
+            for encoder, blur in encoders.items():
+                made_up = features(arm, bowl, texture, other, blur) if blur else tokens
+                file = root / folders[encoder] / f"{name}.npy"
+                hashes[encoder]["demos"][name] = store(file, made_up)
+            if split != "train":
+                continue
+            arm, bowl = scattered(other)
+            pictures[name] = keep(
+                root / "extra" / "frames" / f"{name}.npz",
+                frames=images(arm, bowl),
+                arm=arm,
+                bowl=bowl,
+            )
+            for encoder, blur in encoders.items():
+                cells = features(arm, bowl, texture, other, blur).astype(np.float32)
+                cells = cells.reshape(PICTURES, 8, 2, 8, 2, WIDTH).mean((2, 4))
+                cells = cells.reshape(PICTURES, 64, WIDTH).astype(np.float16)
+                file = root / "extra" / folders[encoder] / f"{name}.npy"
+                hashes[encoder]["extra"][name] = store(file, cells)
     (root / "camera.json").write_text(json.dumps(CAMERA))
     manifest = {
         "generator": version,
         "demonstrations_sha256": "0" * 64,
-        "encoder_sha256": "0" * 64,
         "split_digest": split_digest(splits),
         "demos": records,
     }
+    text = json.dumps(manifest)
+    mine = {"manifest_sha256": hashlib.sha256(text.encode()).hexdigest()}
+    (root / "extra.json").write_text(json.dumps(mine | {"demos": pictures}))
+    for encoder, folder in folders.items():
+        record = mine | {"encoder_sha256": "0" * 64} | hashes[encoder]
+        (root / f"{folder}.json").write_text(json.dumps(record))
     # Last, so a partly written dataset is never mistaken for a finished one.
-    finish(made, lambda part: part.write_text(json.dumps(manifest)))
+    finish(made, lambda part: part.write_text(text))

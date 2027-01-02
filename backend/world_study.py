@@ -1,6 +1,8 @@
-"""The world model study: does training on the robot's real actions beat shuffled ones?
+"""The world model study: does one version of a model predict better than another?
 
-Supplies the parts that `study` needs. The jobs check the data, train both models for three
+The versions differ in exactly one setting: real against shuffled actions, or two encoders, two
+histories, two training lengths or two amounts of data. Supplies the parts that `study` needs.
+The jobs check the data, make a position reader for each encoder, train both versions for three
 seeds, score them, recheck every error with separate code and write the forecasts. They run one
 at a time in the Linux environment, from a copy of the code made when the plan was approved.
 The measurements are then recomputed here from the saved paths.
@@ -10,12 +12,12 @@ import json
 import os
 import shutil
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import Field, ValidationError, model_validator
 
 from worldmodel import code_digest, sources
-from worldmodel.datasets import DATASETS
+from worldmodel.datasets import DATASETS, ENCODERS, describe
 
 from . import benchmarks, study, world, world_review
 from .lifecycle import DONE
@@ -23,20 +25,59 @@ from .messages import Objective, Strict
 from .verification import digest
 
 STUDY = "world_study"
-ARMS = {"real": "real actions", "shuffled": "shuffled actions"}
+ARMS = world_review.ARMS
+Data = Literal["table_center", "practice", "practice_random"]
+Setting = Literal["encoder", "history", "updates", "recordings"]
+SHARED = ("encoder", "history", "updates", "recordings")
+Value = int | Annotated[str, Field(max_length=20)]
+NAMES = {
+    "encoder": "encoder",
+    "history": "number of past frames",
+    "updates": "number of updates",
+    "recordings": "number of training recordings",
+}
 
 
 class Settings(Strict):
-    data: Literal["table_center", "practice", "practice_random"]
+    """One comparison. The baseline has the shared settings, and the candidate changes one."""
+
+    data: Data
+    compare: Literal["actions"] | Setting
+    candidate: Value | None  # the candidate's value of the compared setting
+    encoder: str = Field(max_length=20)
+    history: int
+    updates: int
+    recordings: int
     seeds: list[int] = Field(min_length=3, max_length=3)
-    updates: int = Field(ge=100, le=4000)
     gpu_minutes: int = Field(ge=0, le=720)
+    open: list[Setting] = Field(max_length=4)  # left to the agents
 
     @model_validator(mode="after")
     def sensible(self):
+        about = DATASETS[self.data]
         if len(set(self.seeds)) != 3 or any(not 0 <= s <= 9999 for s in self.seeds):
             raise ValueError("Use three different seeds from 0 to 9999.")
-        gpu = DATASETS[self.data].device == "cuda"
+        limits = about.limits()
+        used = {k: getattr(self, k) for k in SHARED}
+        if (self.compare == "actions") != (self.candidate is None):
+            raise ValueError("Choose what the new version should use.")
+        if self.compare in self.open:
+            raise ValueError("The agents cannot change what you compare.")
+        pairs = list(used.items())
+        if self.candidate is not None:
+            pairs.append((self.compare, self.candidate))
+            if self.candidate == used[self.compare]:
+                raise ValueError("The two versions are the same.")
+        for key, value in pairs:
+            if value in limits[key]:
+                continue
+            allowed = limits[key]
+            if isinstance(allowed, range):
+                words = f"from {allowed[0]:,} to {allowed[-1]:,}"
+            else:
+                words = "one of " + ", ".join(ENCODERS[k].label for k in allowed)
+            raise ValueError(f"The {NAMES[key]} must be {words}.")
+        gpu = about.device == "cuda"
         if gpu and self.gpu_minutes < 10:
             raise ValueError("Set a GPU limit of at least 10 minutes.")
         if not gpu and self.gpu_minutes:
@@ -45,17 +86,35 @@ class Settings(Strict):
 
 
 class Request(Strict):
-    """What the operator asks for. Approval of GPU time is part of each request."""
+    """What the operator asks for. Settings left out are up to the agents, within limits.
 
-    data: Literal["table_center", "practice", "practice_random"] = "table_center"
-    seeds: list[int] = Field(default_factory=lambda: [0, 1, 2], max_length=3)
+    Approval of GPU time is part of each request.
+    """
+
+    data: Data = "table_center"
+    compare: Literal["actions"] | Setting = "actions"
+    candidate: Value | None = None
+    encoder: str | None = Field(default=None, max_length=20)
+    history: int | None = None
     updates: int | None = None
+    recordings: int | None = None
+    seeds: list[int] = Field(default_factory=lambda: [0, 1, 2], max_length=3)
     gpu_minutes: int = 0
     allow_gpu: bool = False
 
     def settings(self):
         chosen = self.model_dump(exclude={"allow_gpu"})
-        chosen["updates"] = self.updates or DATASETS[self.data].updates
+        about = DATASETS[self.data]
+        usual = {
+            "encoder": about.encoders[0],
+            "history": about.history,
+            "updates": about.updates,
+            "recordings": about.training,
+        }
+        chosen["open"] = [k for k in SHARED if chosen[k] is None and k != self.compare]
+        chosen |= {k: v for k, v in usual.items() if chosen[k] is None}
+        if self.compare != "encoder" and str(self.candidate).isdecimal():
+            chosen["candidate"] = int(self.candidate)
         try:
             return Settings.model_validate(chosen)
         except ValidationError as problem:
@@ -63,6 +122,44 @@ class Request(Strict):
             where = " ".join(str(p) for p in first["loc"])
             text = first["msg"].removeprefix("Value error, ")
             raise ValueError(f"{where}: {text}" if where else text) from None
+
+
+def choices(settings):
+    """What the agents may still decide: every setting left open, and shorter training.
+
+    Shorter training is always theirs, because the operator's GPU limit comes first.
+    """
+    limits = DATASETS[settings["data"]].limits()
+    allowed = {k: limits[k] for k in settings["open"]}
+    if settings["compare"] != "updates" and "updates" not in allowed:
+        allowed["updates"] = range(limits["updates"][0], settings["updates"] + 1)
+    return allowed
+
+
+def versions(config):
+    """Every setting of both versions. They differ in the compared one only."""
+    base = {"actions": "real"} | {k: config[k] for k in SHARED}
+    if config["compare"] == "actions":
+        return {"candidate": base, "baseline": base | {"actions": "shuffled"}}
+    return {
+        "candidate": base | {config["compare"]: config["candidate"]},
+        "baseline": base,
+    }
+
+
+def main(config):
+    """Steps ahead for the main measure. Fixed for each comparison before any was scored."""
+    return 10 if config["compare"] == "actions" else 25
+
+
+def first(config):
+    """First frame that a model may start from. Both versions start at the same moments."""
+    return max(3, *(v["history"] for v in versions(config).values())) - 1
+
+
+def words(config):
+    """Labels and sentence parts for the candidate and the baseline."""
+    return [describe(config["compare"], v) for v in versions(config).values()]
 
 
 def jobs(config):
@@ -82,17 +179,33 @@ def jobs(config):
             **more,
         )
 
-    made = [job("check", "check", "Check the recordings", ["manifest.json"])]
+    both = versions(config)
+    made = [job("check", "check", "Check the recordings", ["data.json"])]
+    for encoder in dict.fromkeys(v["encoder"] for v in both.values()):
+        made.append(
+            job(
+                f"reader-{encoder}",
+                "reader",
+                f"Make the position reader for {ENCODERS[encoder].label}",
+                [f"reader-{encoder}.pt"],
+                True,
+                about.seconds_per_reader,
+                encoder=encoder,
+            )
+        )
+    joined = "on" if config["compare"] in ("actions", "recordings") else "with"
     for seed in config["seeds"]:
-        for arm, text in ARMS.items():
+        for (arm, version), (label, _) in zip(both.items(), words(config), strict=True):
+            label = label if config["compare"] == "encoder" else label.lower()
             made.append(
                 job(
                     f"train-{arm}-{seed}",
                     "train",
-                    f"Train on {text}, seed {seed}",
+                    f"Train {joined} {label}, seed {seed}",
                     [f"{arm}-{seed}.pt"],
                     True,
-                    config["updates"] * about.seconds_per_update,
+                    version["updates"] * about.seconds_per_update * load(version),
+                    steps=version["updates"],
                     arm=arm,
                     seed=seed,
                 )
@@ -124,20 +237,29 @@ def jobs(config):
             "Write the forecasts",
             ["forecasts-manifest.json"],
             True,
-            scoring,
+            2 * scoring,
         ),
     ]
 
 
+def load(version):
+    """Training time relative to three past frames. A model reads all of them at once."""
+    return version["history"] / 3
+
+
 def seconds(config):
-    """Estimated time as a fixed part and a part that grows with every training update.
+    """Estimated time as a fixed part and a part that grows with every shared update.
 
     Counts GPU jobs, or all jobs if the data does not use the GPU.
     """
     about = DATASETS[config["data"]]
-    counted = [j for j in jobs(config) if j["gpu"] or about.device != "cuda"]
-    each = len(config["seeds"]) * len(ARMS) * about.seconds_per_update
-    return sum(j["estimate"] for j in counted) - each * config["updates"], each
+
+    def total(updates):
+        made = jobs(config | {"updates": updates})
+        return sum(j["estimate"] for j in made if j["gpu"] or about.device != "cuda")
+
+    each = (total(10_000) - total(0)) / 10_000
+    return total(0), each
 
 
 def files(r):
@@ -165,11 +287,14 @@ def start(e, t, job, name):
         stage=job["stage"],
         data=r["config"]["data"],
         seeds=r["config"]["seeds"],
-        updates=r["config"]["updates"],
+        compare=r["config"]["compare"],
+        versions=versions(r["config"]),
+        first=first(r["config"]),
+        main=main(r["config"]),
         arm=job.get("arm"),
         seed=job.get("seed"),
+        encoder=job.get("encoder"),
         code=r["code"],
-        manifest=made.pop("manifest.json", None),
         inputs=made,
         resume=job["checkpoint"],
     )
@@ -197,6 +322,12 @@ def verify(e, t):
     v = world_review.measure(place)
     export, _ = world.read(place)
     about = DATASETS[r["config"]["data"]]
+    # The first studies only compared actions, and named their models after them.
+    old = "compare" not in r["config"]
+    named = {k: k for k in ARMS} if not old else {v: k for k, v in world.OLD.items()}
+    settings = {
+        m.id: m.model_dump(exclude={"id", "label", "words"}) for m in export.models
+    }
     saved = {n: (root / n).read_bytes() for n in ("seeds.json", "seeds-checked.json")}
     orders = [
         digest((root / "jobs" / name).read_bytes()) == sha
@@ -215,9 +346,19 @@ def verify(e, t):
         and export.seeds == r["config"]["seeds"]
         and export.synthetic == about.synthetic
         and all(
-            export.hashes[f"{arm}-{seed}"] == made[f"{arm}-{seed}.pt"]
+            export.hashes[f"{arm}-{seed}"] == made[f"{named[arm]}-{seed}.pt"]
             for arm in ARMS
             for seed in export.seeds
+        )
+        and old == (export.format == 1)
+        and (
+            old
+            or (
+                settings == versions(r["config"])
+                and export.compare == r["config"]["compare"]
+                and export.main == main(r["config"])
+                and {r.first_start for r in export.recordings} == {first(r["config"])}
+            )
         )
     ):
         raise ValueError("The result does not match the recorded jobs.")
@@ -230,16 +371,17 @@ def scripted(t, kind, data):
     config = r["config"]
     about = DATASETS[config["data"]]
     limit, need = config["gpu_minutes"], r["estimate"]
+    (_, new), (_, usual) = words(config)
     if kind is study.Proposal:
         return kind(
-            summary=f"Train two small world models for each of three seeds on “{about.label}”, {config['updates']:,} updates each. One learns from the robot's real actions and one from shuffled actions. Everything else is the same.",
-            hypothesis=f"The model trained on real actions predicts the moving bowl more accurately, {world_review.MAIN} steps ahead, in every seed.",
+            summary=f"Train two small world models for each of three seeds on “{about.label}”: the model {new} and the one {usual}. Everything else is the same: {alike(config)}.",
+            hypothesis=f"The model {new} predicts the moving bowl more accurately than the one {usual}, {main(config)} steps ahead, in every seed.",
         )
     if kind is study.Question:
         if need > limit:
             return kind(
                 concern="cost",
-                summary=f"Six models with {config['updates']:,} updates need about {need} GPU minutes. The limit is {limit}. What can be cut without making the comparison unfair?",
+                summary=f"The six models need about {need} GPU minutes and the limit is {limit}. What can be cut without making the comparison unfair?",
             )
         return kind(
             concern="refutation",
@@ -248,11 +390,11 @@ def scripted(t, kind, data):
     if kind is study.Answer:
         if r["plan"]["question"]["concern"] == "cost":
             fixed, each = seconds(config)
-            fits = int((0.9 * limit * 60 - fixed) / each) // 50 * 50
-            if fits < 100:
+            fits = int((0.9 * limit * 60 - fixed) / each) // 50 * 50 if each else 0
+            if config["compare"] == "updates" or fits < 100:
                 return kind(
                     position="escalate",
-                    summary=f"Even the shortest useful training does not fit into {limit} GPU minutes.",
+                    summary=f"I cannot fit this comparison into {limit} GPU minutes without changing what you asked for.",
                 )
             return kind(
                 position="amend",
@@ -261,7 +403,7 @@ def scripted(t, kind, data):
             )
         return kind(
             position="defend",
-            summary="The study reports no improvement if any seed favors the shuffled model, or if the 95% range of the average lead includes zero. Both rules are fixed before training.",
+            summary=f"The idea fails if any seed favors the model {usual}, or if the 95% range of the average lead includes zero. Both rules are fixed before training.",
         )
     if kind is study.Approval:
         if need > limit:
@@ -274,6 +416,21 @@ def scripted(t, kind, data):
             summary="Both versions are treated the same and the rule for success is fixed in advance. Run it.",
         )
     return world_review.scripted(t, kind, data)
+
+
+def alike(config):
+    """The settings that both versions share."""
+    parts = {
+        "encoder": ENCODERS[config["encoder"]].label,
+        "history": f"{config['history']} past frame" + "s" * (config["history"] != 1),
+        "updates": f"{config['updates']:,} updates",
+        "recordings": f"{config['recordings']} training recordings",
+    }
+    return ", ".join(v for k, v in parts.items() if k != config["compare"])
+
+
+def about(config):
+    return {"models": [label for label, _ in words(config)], "shared": alike(config)}
 
 
 def report(t):
@@ -297,8 +454,8 @@ def report(t):
             f"Supervisor · {plan['approval']['decision']} · {plan['approval']['summary']}",
             "## Jobs",
             "\n".join(["| Job | Time | Attempts |", "|---|---|---|", *rows]),
-            f"{total:.0f} minutes in total. Seeds {seeds}. {config['updates']:,} updates per model. "
-            f"{facts['training']} training and {facts['validation']} validation recordings. "
+            f"{total:.0f} minutes in total. Seeds {seeds}. Both versions used {alike(config)}. "
+            f"Prepared data: {facts['training']} training and {facts['validation']} validation recordings. "
             f"Python {facts['python']} · PyTorch {facts['torch']} · research code SHA-256 {r['code']}",
         ],
     )
@@ -306,8 +463,9 @@ def report(t):
 
 CONTRACT = study.Contract(
     settings=Settings,
-    choices=("updates",),
+    choices=choices,
     jobs=jobs,
+    about=about,
     prepare=prepare,
     start=lambda *a: start(*a),
     verify=lambda *a: verify(*a),
@@ -327,23 +485,50 @@ def available():
 
 
 def options():
-    """The choices on the dashboard, with what it needs to show the plan's own estimate."""
+    """The choices on the dashboard."""
     made = []
     for key, about in DATASETS.items():
-        config = dict(data=key, seeds=[0, 1, 2], updates=about.updates)
-        fixed, each = seconds(config)
+        limits = about.limits()
         made.append(
             dict(
                 id=key,
                 label=about.label,
                 synthetic=about.synthetic,
                 gpu=about.device == "cuda",
-                updates=about.updates,
-                fixed_seconds=round(fixed),
-                seconds_per_update=each,
+                encoders=[dict(id=k, label=ENCODERS[k].label) for k in about.encoders],
+                usual=dict(
+                    encoder=about.encoders[0],
+                    history=about.history,
+                    updates=about.updates,
+                    recordings=about.training,
+                ),
+                limits={k: [v[0], v[-1]] for k, v in limits.items() if k != "encoder"},
             )
         )
     return made
+
+
+def preview(request):
+    """What a request would run, before anything starts. Raises ValueError if it cannot."""
+    about = DATASETS[request.data]
+    gpu = about.device == "cuda"
+    # The form asks for the time first and for the limit after that.
+    asked = request.model_copy(update={"gpu_minutes": 720 if gpu else 0})
+    config = asked.settings().model_dump()
+    fixed, each = seconds(config)
+    need = round((fixed + each * config["updates"]) / 60)
+    (one, _), (two, _) = words(config)
+    return dict(
+        question=world_review.question(config["compare"], one, two),
+        models=[one, two],
+        shared=alike(config),
+        open=config["open"],
+        main=main(config),
+        jobs=len(jobs(config)),
+        minutes=need,
+        # A hot GPU needs longer breaks than the estimate assumes.
+        suggested=min(720, -(-need * 4 // 30) * 10) if gpu else 0,
+    )
 
 
 def allowed(e, request):
@@ -365,20 +550,21 @@ def allowed(e, request):
 def create(e, request):
     """Queue one study. Everything after this happens without another command."""
     settings = allowed(e, request)
+    config = settings.model_dump()
     about = DATASETS[settings.data]
-    method = world_review.METHOD
-    if about.synthetic:
-        method = method.replace("V-JEPA 2 features", "made-up features")
+    (one, new), (two, usual) = words(config)
+    used = dict.fromkeys(v["encoder"] for v in versions(config).values())
+    encoders = " and ".join(ENCODERS[k].label for k in used)
     return e.create(
         Objective(
             objective=("Practice. " if about.synthetic else "")
-            + "Does training on the robot's real actions help a world model predict the bowl?",
+            + world_review.question(config["compare"], one, two),
             demo="training",
             dollars=0,
         ),
         research=dict(
             study=STUDY,
-            method=method,
+            method=world_review.method(encoders, new, usual, main(config)),
             team={},
             **study.begin(CONTRACT, settings),
         ),
@@ -395,7 +581,7 @@ def place(e, key):
 
 def bundle_files(e, t):
     """Everything needed to check the study, after repeating every check."""
-    if verify(e, t) != t["research"]["verified"]:
+    if not world_review.same(verify(e, t), t["research"]["verified"]):
         raise ValueError("Measurements changed")
     root = e.s.folder(t)
     made = world_review.bundle_files(e, t, root / "forecasts")

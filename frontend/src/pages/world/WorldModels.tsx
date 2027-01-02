@@ -19,9 +19,11 @@ import {
   forecast,
   isRecorded,
   mean,
+  Model,
   point,
   Point,
   predictedMap,
+  reading,
   Recording,
   seenMap,
   Setup,
@@ -102,54 +104,94 @@ function Choice<T extends string | number>({
   );
 }
 
+/** Whether the winner's position reader alone could account for the lead of an encoder. */
+function readers(data: Export) {
+  const { reader_mm: error, mean_lead_mm: lead } = data.results[data.main];
+  const won = data.models.find((m) => m.id === data.better);
+  if (data.compare !== "encoder" || !won) return "";
+  const other = won.id === "candidate" ? "baseline" : "candidate";
+  const gap = error[other] - error[won.id];
+  const start = ` The position reader for ${won.label} is`;
+  if (gap <= 0)
+    return `${start} no better on true frames, so it does not explain the lead.`;
+  const much = gap >= Math.abs(lead) ? "enough" : "too little";
+  return `${start} also ${mm(gap)} better on true frames, ${much} to explain the whole lead.`;
+}
+
+/** What the result says, in a few sentences. */
+function verdict(data: Export) {
+  const main = data.results[data.main];
+  const [first, second] = data.models;
+  if (!data.better)
+    return data.compare === "actions"
+      ? "The model trained on real actions was not clearly better, so this does not show that it uses the robot's actions."
+      : `There is no clear winner between the model ${first.words} and the one ${second.words}.`;
+  const [won, lost] =
+    data.better === first.id ? [first, second] : [second, first];
+  const uses =
+    data.compare === "actions" && won === first
+      ? ", so it does use the robot's actions"
+      : "";
+  return `The model ${won.words} predicted the moving bowl ${mm(Math.abs(main.mean_lead_mm))} more accurately than the one ${lost.words}, ${data.main} steps ahead. It won in all ${data.seeds.length} training runs${uses}.${readers(data)}`;
+}
+
 function Results({ data }: { data: Export }) {
   const rows = Object.entries(data.results).sort(
     (a, b) => Number(a[0]) - Number(b[0]),
   );
-  const main = data.results["10"];
+  const [first, second] = data.models;
+  const two = data.compare === "encoder";
+  // Here the reader hides most of what the models do, so their errors say little.
+  const limited = rows
+    .filter(
+      ([, r]) =>
+        Math.max(mean(r.candidate_mm), mean(r.baseline_mm)) <
+        1.15 * Math.max(r.reader_mm.candidate, r.reader_mm.baseline),
+    )
+    .map(([h]) => h);
   return (
     <section className="pad">
       <h2>
         <ShieldCheck />
         Result across all recordings
       </h2>
-      {main && (
-        <p>
-          {data.uses_actions
-            ? `The model trained on real actions predicted the moving bowl ${mm(-main.mean_difference_mm)} more accurately at 10 steps. It won in all ${data.seeds.length} training runs, so it does use the robot's actions.`
-            : "The model trained on real actions was not clearly better, so this does not show that it uses the robot's actions."}
-        </p>
-      )}
+      <p>{verdict(data)}</p>
       <div className="world-scroll">
         <table className="measure world-table">
           <thead>
             <tr>
               <th>Bowl error while it moves</th>
-              <th>Real actions</th>
-              <th>Shuffled actions</th>
+              <th>{first.label}</th>
+              <th>{second.label}</th>
               <th>Lead (95% range)</th>
               <th>Bowl stays still</th>
-              <th>Position reader alone</th>
+              <th>
+                {two ? "Position readers alone" : "Position reader alone"}
+              </th>
             </tr>
           </thead>
           <tbody>
             {rows.map(([h, r]) => (
-              <tr key={h} className={h === "10" ? "main" : ""}>
+              <tr key={h} className={Number(h) === data.main ? "main" : ""}>
                 <td>
                   {h} {h === "1" ? "step" : "steps"}
-                  {h === "10" && " (main)"}
+                  {Number(h) === data.main && " (main)"}
                 </td>
-                <td>{mm(mean(r.real_mm))}</td>
-                <td>{mm(mean(r.shuffled_mm))}</td>
+                <td>{mm(mean(r.candidate_mm))}</td>
+                <td>{mm(mean(r.baseline_mm))}</td>
                 <td>
-                  {mm(-r.mean_difference_mm)}{" "}
+                  {mm(r.mean_lead_mm)}{" "}
                   <em>
-                    {(-r.interval_over_demonstrations[1]).toFixed(1)} to{" "}
-                    {(-r.interval_over_demonstrations[0]).toFixed(1)}
+                    {r.interval_over_recordings
+                      .map((v) => v.toFixed(1))
+                      .join(" to ")}
                   </em>
                 </td>
-                <td>{mm(mean(r.stays_still_mm))}</td>
-                <td>{mm(mean(r.reader_on_true_future_mm))}</td>
+                <td>{mm(r.stays_still_mm)}</td>
+                <td>
+                  {two && `${r.reader_mm.candidate.toFixed(1)} and `}
+                  {mm(r.reader_mm.baseline)}
+                </td>
               </tr>
             ))}
           </tbody>
@@ -160,13 +202,22 @@ function Results({ data }: { data: Export }) {
           Averages of {data.seeds.length} training runs on{" "}
           {data.recordings.length} validation recordings. Errors are per axis.
           Straight-line distances are about 1.7 times larger.
+          {rows.some(([, r]) => r.mean_lead_mm < 0) &&
+            ` A lead below zero means that ${second.label} did better.`}
           {!data.synthetic &&
-            " At 1 step, every error is about the size of the position reader's own, so it says little."}
+            limited.length > 0 &&
+            ` At ${limited.join(" and ")} ${limited.join() === "1" ? "step" : "steps"}, every error is about the size of the position reader's own, so it says little.`}
         </em>
       </p>
     </section>
   );
 }
+
+/** "34" or "12 and 34", for a setting that may differ between the two models. */
+const both = (models: Model[], get: (m: Model) => number | undefined) =>
+  [...new Set(models.map(get))]
+    .map((v) => v?.toLocaleString() ?? "not recorded")
+    .join(" and ");
 
 function Evidence({
   data,
@@ -193,10 +244,13 @@ function Evidence({
         <li>
           Forecasts for edited actions have not been checked in the simulator.
         </li>
-        <li>
-          Camera, lighting and object changes are not available yet. Neither are
-          other encoders.
-        </li>
+        <li>Camera, lighting and object changes are not available yet.</li>
+        {data.compare === "encoder" && (
+          <li>
+            Each encoder has its own position reader, so the errors cover
+            predicting and reading positions together.
+          </li>
+        )}
         <li>
           {reviewed
             ? "The agent review used scripted agents. No independent AI model or person has judged this result."
@@ -210,14 +264,21 @@ function Evidence({
           <dd>{data.benchmark}</dd>
           <dt>Task</dt>
           <dd>{data.task}</dd>
-          <dt>Encoder</dt>
-          <dd>{data.encoder}, used as released</dd>
+          <dt>{data.compare === "encoder" ? "Encoders" : "Encoder"}</dt>
+          <dd>
+            {Object.values(data.encoders).join(" and ")}, used as released
+          </dd>
           <dt>World model training</dt>
-          <dd>{data.training_recordings} training recordings</dd>
+          <dd>
+            {both(data.models, (m) => m.recordings)} training recordings,{" "}
+            {both(data.models, (m) => m.history)} past frames
+            {data.models[0].updates &&
+              `, ${both(data.models, (m) => m.updates)} updates`}
+          </dd>
           <dt>Errors recomputed by a separate script</dt>
           <dd>
             {data.recomputed
-              ? data.results["10"]?.arm
+              ? data.results[data.main].arm
                 ? "Yes, for the bowl, the arm and the decision above"
                 : "Yes, for the moving bowl and the decision above"
               : "No"}
@@ -239,12 +300,12 @@ function Evidence({
 function Lab({ data, study }: { data: Export; study: string }) {
   const [index, choose] = useState(0),
     [setup, set] = useState<Setup>({
-      model: "real",
+      model: "candidate",
       action: "recorded",
       seed: data.seeds[0],
     }),
     [pinned, pin] = useState<Setup | null>({
-      model: "shuffled",
+      model: "baseline",
       action: "recorded",
       seed: data.seeds[0],
     }),
@@ -290,10 +351,11 @@ function Lab({ data, study }: { data: Export; study: string }) {
     move(Math.min(last(r), Math.max(r.first_start, to)));
     seek(length);
   }
+  const actions = data.compare === "actions";
+  const model = (s: Setup) => data.models.find((m) => m.id === s.model)!;
   const label = (s: Setup) =>
     [
-      "Trained on " +
-        (data.models.find((m) => m.id === s.model)?.label || "").toLowerCase(),
+      actions ? "Trained on " + model(s).label.toLowerCase() : model(s).label,
       !isRecorded(s) &&
         (
           data.actions.find((a) => a.id === s.action)?.label || ""
@@ -322,7 +384,7 @@ function Lab({ data, study }: { data: Export; study: string }) {
   if (!made || !loaded) return <Empty>Loading saved forecasts…</Empty>;
 
   const recorded = isRecorded(setup);
-  const from = point(r.reader[start], track);
+  const from = point(reading(data, r, setup, start), track);
   const real: Point[] = Array.from({ length: steps + 1 }, (_, i) =>
     point(r.positions[start + i], track),
   );
@@ -334,7 +396,10 @@ function Lab({ data, study }: { data: Export; study: string }) {
       label: "Pinned prediction",
       color: COLORS.pinned,
       dash: "1.6 1.6",
-      points: [from, ...made.pinned.slice(0, steps)],
+      points: [
+        point(reading(data, r, pinned!, start), track),
+        ...made.pinned.slice(0, steps),
+      ],
     });
   paths.push({
     label: "Prediction",
@@ -346,33 +411,44 @@ function Lab({ data, study }: { data: Export; study: string }) {
   const thing = track === "bowl" ? "bowl" : "gripper";
   const errors = (p: Point[]) =>
     p.map((q, i) => axisError(q, point(r.positions[start + i + 1], track)));
-  const travel = (p: Point[]) => p.map((q) => distance(q, from));
+  const travel = (p: Point[], s: Setup) => {
+    const first = point(reading(data, r, s, start), track);
+    return p.map((q) => distance(q, first));
+  };
   const series: Series[] = [
     {
       label: label(setup),
       color: COLORS.now,
-      values: recorded ? errors(made.now) : travel(made.now),
+      values: recorded ? errors(made.now) : travel(made.now, setup),
     },
   ];
   if (made.pinned && pinned && !same && (!recorded || isRecorded(pinned)))
     series.push({
       label: "Pinned: " + label(pinned),
       color: COLORS.pinned,
-      values: recorded ? errors(made.pinned) : travel(made.pinned),
+      values: recorded ? errors(made.pinned) : travel(made.pinned, pinned),
     });
   if (recorded) {
     const ahead = Array.from({ length: room }, (_, i) => start + i + 1);
     series.push({
       label: `If the ${thing} stayed still`,
       color: GREY,
-      values: ahead.map((t) => axisError(from, point(r.positions[t], track))),
+      values: ahead.map((t) =>
+        axisError(
+          point(r.positions[start], track),
+          point(r.positions[t], track),
+        ),
+      ),
     });
     series.push({
       label: "Position reader alone",
       color: GREY,
       dash: "3 4",
       values: ahead.map((t) =>
-        axisError(point(r.reader[t], track), point(r.positions[t], track)),
+        axisError(
+          point(reading(data, r, setup, t), track),
+          point(r.positions[t], track),
+        ),
       ),
     });
   }
@@ -494,7 +570,7 @@ function Lab({ data, study }: { data: Export; study: string }) {
               </select>
             </label>
             <Choice
-              label="World model trained on"
+              label={actions ? "World model trained on" : "World model"}
               value={setup.model}
               options={data.models}
               change={(model) => set({ ...setup, model })}
@@ -572,7 +648,10 @@ function Lab({ data, study }: { data: Export; study: string }) {
                 <em>
                   Includes the position reader's own error of{" "}
                   {mm(
-                    axisError(point(r.reader[start + step], track), real[step]),
+                    axisError(
+                      point(reading(data, r, setup, start + step), track),
+                      real[step],
+                    ),
                   )}{" "}
                   here. A single moment can favour either model. The averages
                   are further down.
@@ -614,7 +693,7 @@ function Lab({ data, study }: { data: Export; study: string }) {
           <div className="world-maps">
             <PatchMap
               label="Features now"
-              colours={seenMap(loaded.maps, start)}
+              colours={seenMap(data, r, loaded.maps, setup, start)}
             />
             <PatchMap
               label={`Predicted, ${step} ${step === 1 ? "step" : "steps"} on`}
@@ -623,20 +702,22 @@ function Lab({ data, study }: { data: Export; study: string }) {
                   ? undefined
                   : step
                     ? predictedMap(data, r, loaded.maps, setup, start, step)
-                    : seenMap(loaded.maps, start)
+                    : seenMap(data, r, loaded.maps, setup, start)
               }
             />
             {recorded && (
               <PatchMap
                 label={`Real, ${step} ${step === 1 ? "step" : "steps"} on`}
-                colours={seenMap(loaded.maps, start + step)}
+                colours={seenMap(data, r, loaded.maps, setup, start + step)}
               />
             )}
           </div>
           <p>
             <em>
-              {data.synthetic ? "This data has" : data.encoder + " makes"} an
-              8×8 grid of features for each image. The world model predicts
+              {data.synthetic
+                ? "This data has"
+                : data.encoders[model(setup).encoder] + " makes"}{" "}
+              an 8×8 grid of features for each image. The world model predicts
               those features, not pictures. Similar colours mean similar
               features.
             </em>
@@ -689,7 +770,7 @@ function Forecasts({ study, back }: { study: string; back: () => void }) {
       <p>
         {data.synthetic
           ? "An arm carries a bowl. A small world model predicts what happens next from the arm's actions."
-          : `${data.encoder} sees a robot arm pick up a bowl. A small world model then predicts what happens next from the robot's actions.`}{" "}
+          : `${Object.values(data.encoders).join(" or ")} sees a robot arm pick up a bowl. A small world model then predicts what happens next from the robot's actions.`}{" "}
         Pick a moment and compare its prediction with what really happened.
       </p>
       <Lab key={sha} data={data} study={study} />

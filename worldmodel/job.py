@@ -3,9 +3,10 @@
     python -m worldmodel.job JOB.json
 
 The controller writes the job file before it starts the job. The file holds the settings, the
-hash of this code, the hash of the prepared data and the hash of every earlier output. A job
-refuses to run if any of them differ. Lines that start with "km." are the only output that the
-controller reads. They carry numbers, hashes and fixed words, never error text.
+hash of this code and the hash of every earlier output. The first output is `data.json`, which
+lists every data file of the study with its hash. A job refuses to run if any of them differ.
+Lines that start with "km." are the only output that the controller reads. They carry numbers,
+hashes and fixed words, never error text.
 """
 
 import json
@@ -21,8 +22,9 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from worldmodel import code_digest
-from worldmodel.datasets import DATASETS
-from worldmodel.prepare import Changed, Diverged, Hot, checked, sha256
+from worldmodel.data import Unprepared, listing
+from worldmodel.datasets import DATASETS, ENCODERS
+from worldmodel.prepare import Changed, Diverged, Hot, finish, sha256
 
 
 class Busy(RuntimeError):
@@ -73,50 +75,87 @@ def check(job, at):
         at.data.mkdir(parents=True, exist_ok=True)
         with alone(at.data.with_suffix(".lock")):
             synthetic.write(at.data, job["data"])
-    manifest = json.loads((at.data / "manifest.json").read_text())
-    demos = manifest["demos"]
-    for kind, end in (("frames", "npz"), ("features", "npy")):
-        if {p.name for p in (at.data / kind).iterdir()} != {
-            f"{n}.{end}" for n in demos
-        }:
-            raise Changed(f"Unexpected or missing {kind}.")
-        for name, record in demos.items():
-            if sha256(at.data / kind / f"{name}.{end}") != record[f"{kind}_sha256"]:
-                raise Changed(f"{name}.{end} changed.")
-    count = {
-        s: sum(r["split"] == s for r in demos.values()) for s in ("train", "validation")
-    }
-    if sum(count.values()) != len(demos) or min(count.values()) < 2:
+    used = sorted({v["encoder"] for v in job["versions"].values()})
+    known = listing(at.data, used)
+    for part, base in (("demos", at.data), ("extra", at.data / "extra")):
+        names = known[part]
+        for kind, end in [("frames", "npz")] + [(e, "npy") for e in used]:
+            folder = base / ("frames" if kind == "frames" else ENCODERS[kind].folder)
+            if {p.name for p in folder.iterdir()} != {f"{n}.{end}" for n in names}:
+                raise Changed(f"Unexpected or missing files in {folder.name}.")
+            for name, record in names.items():
+                wanted = record["frames"] if end == "npz" else record["features"][kind]
+                if sha256(folder / f"{name}.{end}") != wanted:
+                    raise Changed(f"{folder.name}/{name}.{end} changed.")
+    splits = [r["split"] for r in known["demos"].values()]
+    count = {s: splits.count(s) for s in ("train", "validation")}
+    if sum(count.values()) != len(splits) or count["validation"] < 2:
         raise Changed("Only training and validation recordings may be prepared.")
+    if count["train"] != at.about.training:
+        raise Changed("The settings expect another number of training recordings.")
+    if {n for n, r in known["demos"].items() if r["split"] == "train"} != set(
+        known["extra"]
+    ):
+        raise Changed("Extra pictures must come from the training recordings.")
     if not at.about.synthetic:
         contract = json.loads((at.data / "contract.json").read_text())
         if not contract["passed"] or any(
-            contract[k] != manifest[k]
-            for k in ("split_digest", "demonstrations_sha256")
+            contract[k] != known[k] for k in ("split_digest", "demonstrations_sha256")
         ):
             raise Changed("The robot data checks did not pass for these recordings.")
+    path = at.folder / "data.json"
+    finish(path, lambda part: part.write_text(json.dumps(known)))
     facts = {
         "training": count["train"],
         "validation": count["validation"],
-        "frames": sum(r["steps"] for r in demos.values()),
+        "frames": sum(r["steps"] for r in known["demos"].values()),
         "python": sys.version.split()[0],
         "torch": version("torch"),
     }
-    return {"manifest.json": at.data / "manifest.json"}, facts
+    return {path.name: path}, facts
+
+
+def data_of(at):
+    return json.loads((at.folder / "data.json").read_text())
+
+
+def reader(job, at):
+    """The measuring instrument of one encoder. Made before any model, and never from it."""
+    from worldmodel import dynamics
+    from worldmodel import reader as readers
+
+    known, encoder = data_of(at), job["encoder"]
+    everything = {"encoder": encoder, "recordings": at.about.training}
+    data = dynamics.Lessons(at.data, known, everything, 0, at.about.device)
+    path = at.folder / f"reader-{encoder}.pt"
+    readers.make(
+        data,
+        at.data,
+        known,
+        encoder,
+        path,
+        at.about.scale.reader,
+        at.about.scale.reader_updates,
+        rest=lambda: dynamics.rest(data.device, tell),
+    )
+    return {path.name: path}, {}
 
 
 def train(job, at):
     from worldmodel import dynamics
 
-    keys = ("data", "arm", "seed", "updates", "manifest", "code")
+    version = job["versions"][job["arm"]]
+    about = {k: job[k] for k in ("data", "arm", "seed", "first", "code")}
+    about |= {"version": version, "files": job["inputs"]["data.json"]}
     path = dynamics.train(
-        dynamics.Data(at.data, at.about.device),
+        dynamics.Lessons(at.data, data_of(at), version, job["seed"], at.about.device),
         at.folder,
         job["arm"],
         job["seed"],
-        job["updates"],
+        version,
+        job["first"],
         at.about.scale,
-        json.dumps({k: job[k] for k in keys}, sort_keys=True),
+        json.dumps(about, sort_keys=True),
         job["resume"],
         tell,
     )
@@ -129,24 +168,41 @@ def forecast(job, at):
     from worldmodel import dynamics
 
     # The finished models are recorded by now, so their step checkpoints can go.
-    for arm in dynamics.ARMS:
+    for arm in job["versions"]:
         shutil.rmtree(at.folder / f"{arm}-{job['seed']}", ignore_errors=True)
-    data = dynamics.Data(at.data, at.about.device)
-    made = dynamics.forecast(data, at.folder, job["seed"], at.about.scale, tell)
+    made = dynamics.forecast(
+        at.data,
+        data_of(at),
+        at.folder,
+        job["seed"],
+        job["versions"],
+        job["first"],
+        at.about.scale,
+        at.about.device,
+        tell,
+    )
     return {p.name: p for p in made}, {}
 
 
 def score(job, at):
     from worldmodel import seeds
 
-    path = seeds.combine_runs(at.folder, job["seeds"])
+    path = seeds.combine_runs(at.folder, job["seeds"], job["main"])
     return {path.name: path}, {}
 
 
 def recheck(job, at):
     from worldmodel import verify
 
-    wrong = verify.check_result(at.data, at.folder, job["seeds"], at.about.scale.heads)
+    wrong = verify.check_result(
+        at.data,
+        at.folder,
+        job["seeds"],
+        job["versions"],
+        job["first"],
+        job["main"],
+        at.about.scale.heads,
+    )
     if wrong:
         note(at, f"Recheck found {len(wrong)} differences: {wrong[:20]}")
         raise Changed("The recomputed numbers differ.")
@@ -159,11 +215,13 @@ def recheck(job, at):
 def export(job, at):
     from worldmodel import export as page
 
-    path = page.build(at.data, at.folder, at.here / "forecasts", at.about, tell)
+    path = page.build(at.data, at.folder, at.here / "forecasts", job, at.about, tell)
     return {"forecasts-manifest.json": path}, {}
 
 
-STAGES = {f.__name__: f for f in (check, train, forecast, score, recheck, export)}
+STAGES = {
+    f.__name__: f for f in (check, reader, train, forecast, score, recheck, export)
+}
 
 
 def note(at, text):
@@ -175,12 +233,10 @@ def note(at, text):
 def run(job, at):
     if job["code"] != code_digest():
         raise Changed("The research code changed.")
-    if job["stage"] != "check":
-        checked(at.data / "manifest.json", job["manifest"])
     for name, sha in job["inputs"].items():
         if sha256(at.folder / name) != sha:
             raise Changed(f"{name} changed.")
-    if job["stage"] in ("train", "forecast", "export"):
+    if job["stage"] in ("reader", "train", "forecast", "export"):
         import torch
 
         from worldmodel.dynamics import limit_memory
@@ -195,6 +251,8 @@ def run(job, at):
 
 def reason(problem):
     """A fixed word for each kind of failure."""
+    if isinstance(problem, Unprepared):
+        return "unprepared"
     if isinstance(problem, (Changed, FileNotFoundError)):
         return "changed"
     if isinstance(problem, Hot):

@@ -33,8 +33,9 @@ MEMORY = 8192  # MiB, for systems where the job is a direct child process
 @dataclass(frozen=True)
 class Contract:
     settings: type[Strict]  # everything the operator may choose
-    choices: tuple[str, ...]  # settings an agent may lower, never raise
+    choices: Callable  # settings -> the values that agents may still give each of them
     jobs: Callable  # settings -> jobs in order, with an estimated time for each
+    about: Callable  # settings -> words that the dashboard shows for them
     prepare: Callable  # (e, t) -> fix the code that the jobs will run
     start: Callable  # (e, t, job, file name) -> command and contents of the job file
     verify: Callable  # (e, t) -> measurements, or ValueError if anything differs
@@ -44,12 +45,15 @@ class Contract:
     source: Callable  # hash of the checking code
 
 
+Changes = dict[str, int | Annotated[str, Field(max_length=20)]]
+
+
 class Proposal(Strict):
-    """Propose the study within the operator's settings. State what it tests. Use changes only to lower a listed setting."""
+    """Propose the study within the operator's settings. State what it tests. Use changes only for the settings left to you, with the values listed in choices."""
 
     summary: str = Field(min_length=1, max_length=800)
     hypothesis: str = Field(min_length=1, max_length=500)
-    changes: dict[str, int] = Field(default_factory=dict, max_length=4)
+    changes: Changes = Field(default_factory=dict, max_length=4)
 
 
 class Question(Strict):
@@ -63,12 +67,12 @@ class Answer(Strict):
     """Answer the question. Defend the plan, amend it through changes, or hand it to the operator."""
 
     position: Literal["defend", "amend", "escalate"]
-    changes: dict[str, int] = Field(default_factory=dict, max_length=4)
+    changes: Changes = Field(default_factory=dict, max_length=4)
     summary: str = Field(min_length=1, max_length=700)
 
 
 class Approval(Strict):
-    """Approve the plan as amended or hand it to the operator. Approval cannot raise a limit."""
+    """Approve the plan as amended or hand it to the operator. Approval cannot change a limit."""
 
     decision: Literal["approve", "escalate"]
     summary: str = Field(min_length=1, max_length=700)
@@ -102,6 +106,7 @@ WAIT = {
     "memory": "the computer or the GPU ran out of memory. Close other programs, then resume.",
     "hot": "the GPU stayed too hot. Let it cool, then resume.",
     "busy": "another job still holds the files or the GPU. Wait a moment, then resume.",
+    "unprepared": "one of the encoders has not been run on these recordings yet. Prepare it, then resume.",
     "environment": "the Linux world model environment did not start. Check the setup, then resume.",
     "slow": "it took too long and was stopped. Resume to run it again.",
 }
@@ -133,7 +138,14 @@ class Done(Strict):
 
 class Failed(Strict):
     reason: Literal[
-        "memory", "hot", "busy", "environment", "changed", "diverged", "code"
+        "memory",
+        "hot",
+        "busy",
+        "unprepared",
+        "environment",
+        "changed",
+        "diverged",
+        "code",
     ]
 
 
@@ -198,7 +210,9 @@ def begin(contract, settings):
     return dict(
         config=chosen | {"negotiate": True, "configured": False},
         requested=chosen,
+        choices={k: shown(v) for k, v in contract.choices(chosen).items()},
         estimate=minutes(contract.jobs(chosen)),
+        about=contract.about(chosen),
         granted=chosen["gpu_minutes"] * 60,
         plan={},
         jobs=[],
@@ -208,16 +222,23 @@ def begin(contract, settings):
     )
 
 
+def shown(values):
+    """Allowed values, in a form that fits in a record."""
+    if isinstance(values, range):
+        return {"from": values[0], "to": values[-1]}
+    return list(values)
+
+
 def amend(r, contract, changes):
-    """Apply an agent's changes. An agent can use less than the operator allowed, never more."""
-    if set(changes) - set(contract.choices) or any(
-        value > r["requested"][key] for key, value in changes.items()
-    ):
+    """Apply an agent's changes. Only settings left to the agents may change, within limits."""
+    allowed = contract.choices(r["requested"])
+    if any(k not in allowed or v not in allowed[k] for k, v in changes.items()):
         raise ValueError("Outside the operator's limits")
     chosen = {k: r["config"][k] for k in r["requested"]} | changes
     chosen = contract.settings.model_validate(chosen).model_dump()
     r["config"] |= chosen
     r["estimate"] = minutes(contract.jobs(chosen))
+    r["about"] = contract.about(chosen)
 
 
 async def plan(e, t, contract):

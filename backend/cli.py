@@ -9,6 +9,7 @@ from pathlib import Path
 
 import httpx
 
+from . import world_study
 from .gateway import Grant, summary
 from .security import read_operator_token
 from .settings import ROOT
@@ -136,10 +137,24 @@ def world_options(sub):
         help="Recordings for a world model study. Practice data is made up and needs no GPU.",
     )
     sub.add_argument(
-        "--updates", type=int, help="Most training updates per model, 100 to 4000"
+        "--compare",
+        choices=["actions", "encoder", "history", "updates", "recordings"],
+        help="The one setting that differs between the two versions. Default: real or shuffled actions.",
     )
     sub.add_argument(
-        "--gpu-minutes", type=int, default=0, help="GPU limit for a world model study"
+        "--candidate", help="What the new version uses, for example dinov2"
+    )
+    sub.add_argument(
+        "--encoder",
+        help="vjepa2 or dinov2. The agents choose every setting that you leave out.",
+    )
+    sub.add_argument("--history", type=int, help="Past frames the model sees, 1 to 5")
+    sub.add_argument(
+        "--updates", type=int, help="Most training updates per model, 100 to 4000"
+    )
+    sub.add_argument("--recordings", type=int, help="Training recordings, 4 or more")
+    sub.add_argument(
+        "--gpu-minutes", type=int, help="GPU limit for a world model study"
     )
     sub.add_argument(
         "--allow-gpu",
@@ -149,18 +164,11 @@ def world_options(sub):
 
 
 def world_choice(args):
-    """Options for a world model study. GPU time needs both its limit and its approval."""
-    if args.allow_gpu != (args.gpu_minutes > 0):
+    """The given options of a world model study. GPU time needs its limit and its approval."""
+    if args.allow_gpu != bool(args.gpu_minutes):
         raise ValueError
-    return {
-        k: v
-        for k, v in (
-            ("data", args.data),
-            ("updates", args.updates),
-            ("gpu_minutes", args.gpu_minutes),
-        )
-        if v
-    }
+    given = {k: getattr(args, k) for k in world_study.Request.model_fields if k in args}
+    return {k: v for k, v in given.items() if v is not None and v is not False}
 
 
 def limits(tokens, dollars, clear=False):
@@ -191,9 +199,12 @@ async def dispatch(args, request):
             args.allow_study and args.role != "engineer"
         ):
             raise ValueError
+        chosen = world_choice(args)
+        if chosen and not args.data:
+            raise ValueError
         grant = (
             Grant(
-                grant_id=args.grant_id, protocol=args.allow_study, **world_choice(args)
+                grant_id=args.grant_id, protocol=args.allow_study, study=chosen or None
             )
             if args.allow_study
             else None
@@ -201,12 +212,12 @@ async def dispatch(args, request):
         if action == "config":
             return {
                 "mcpServers": {
-                    "kinemetis-" + args.role: mcp_gateway.launch_config(args)
+                    "kinemetis-" + args.role: mcp_gateway.launch_config(args, grant)
                 }
             }
         if action == "serve":
             return await mcp_gateway.serve(request, args.role, grant)
-        return await mcp_gateway.client(args)
+        return await mcp_gateway.client(args, grant)
     if args.group == "research":
         if action == "status":
             return await request("GET", "/api/gateway/tasks/" + task_id(args.task_id))
@@ -220,11 +231,9 @@ async def dispatch(args, request):
                 for k in others
             ):
                 raise ValueError
-            body = world_choice(args) | {"allow_gpu": args.allow_gpu}
-            if args.seeds:
-                body["seeds"] = args.seeds
+            body = world_choice(args)
             return summary(await request("POST", "/api/world-model/studies", body))
-        if world_choice(args) or args.seeds:
+        if world_choice(args):
             raise ValueError
         if args.protocol == "reach":
             if (

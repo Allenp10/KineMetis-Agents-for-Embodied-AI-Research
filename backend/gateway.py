@@ -14,28 +14,18 @@ from .messages import Strict
 class Grant(Strict):
     grant_id: str = Field(pattern=r"^[a-zA-Z0-9_-]{8,64}$")
     protocol: Literal["reach", "grid", "world_study"]
-    # The operator fixes these for a world model study. The agent cannot send any.
-    data: Literal["table_center", "practice", "practice_random"] | None = None
-    updates: int | None = None
-    gpu_minutes: int = 0
+    # The operator fixes everything about a world model study. The agent cannot send any of it.
+    study: world_study.Request | None = None
 
     @model_validator(mode="after")
     def complete(self):
-        if self.protocol == "world_study":
-            self.request().settings()
-        elif self.data or self.updates or self.gpu_minutes:
-            raise ValueError("Only world model studies take these options")
+        if (self.protocol == "world_study") != bool(self.study):
+            raise ValueError(
+                "World model studies need options, and nothing else has any"
+            )
+        if self.study:
+            self.study.settings()
         return self
-
-    def request(self):
-        if not self.data:
-            raise ValueError("Choose the data")
-        return world_study.Request(
-            data=self.data,
-            updates=self.updates,
-            gpu_minutes=self.gpu_minutes,
-            allow_gpu=self.gpu_minutes > 0,
-        )
 
 
 def summary(t):
@@ -67,7 +57,9 @@ def summary(t):
             }
             if row["protocol"] in (world_review.STUDY, world_study.STUDY):
                 # Written by the controller from the measurements, not by an agent.
-                row["result"] |= {"outcome": v["outcome"], "synthetic": v["synthetic"]}
+                row["result"] |= {
+                    k: v[k] for k in ("outcome", "horizon", "synthetic") if k in v
+                }
                 row["finding"] = world_review.finding(v)
     return row
 
@@ -77,12 +69,15 @@ def progress(t):
     r = t["research"]
     jobs = r["jobs"]
     now = next((j for j in jobs if j["status"] != "done"), None)
+    about = r.get("about", {})  # The first studies did not save this.
     used = sum(j["seconds"] for j in jobs if j["gpu"])
     if now and now["status"] == "running" and now["gpu"]:
         used += time.time() - now["started"]
     return dict(
         phase=r["phase"],
         data=r["config"]["data"],
+        models=about.get("models"),
+        shared=about.get("shared"),
         seeds=r["config"]["seeds"],
         updates=r["config"]["updates"],
         jobs_done=sum(j["status"] == "done" for j in jobs),
@@ -99,7 +94,7 @@ def progress(t):
 def submit(e, spec):
     if spec.protocol == "world_study":
         try:
-            world_study.allowed(e, spec.request())
+            world_study.allowed(e, spec.study)
         except ValueError as problem:
             # Nothing started, so the grant stays usable.
             raise HTTPException(409, str(problem)) from None
@@ -125,7 +120,7 @@ def submit(e, spec):
     if spec.protocol == "reach":
         t = arm_study.enqueue(e, arm_study.Request())
     elif spec.protocol == "world_study":
-        t = world_study.create(e, spec.request())
+        t = world_study.create(e, spec.study)
     else:
         t = research.create(e, research.Round())
     e.s.db.execute(

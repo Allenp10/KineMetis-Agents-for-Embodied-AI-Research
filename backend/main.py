@@ -446,6 +446,13 @@ def create_app(root=None, delay=0.35):
             "options": world_study.options(),
         }
 
+    @app.post("/api/world-model/studies/preview")
+    async def preview_world_study(spec: world_study.Request):
+        try:
+            return world_study.preview(spec)
+        except ValueError as problem:
+            raise HTTPException(409, str(problem)) from None
+
     @app.post("/api/world-model/studies")
     async def start_world_study(spec: world_study.Request):
         try:

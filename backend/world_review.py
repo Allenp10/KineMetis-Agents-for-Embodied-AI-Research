@@ -5,7 +5,8 @@ before either agent sees it, and again before anything is published. Both agents
 for now: they follow the fixed rules below and make no judgement of their own.
 
 `create` reviews the forecasts on the World Models page. `world_study` uses the same checks,
-statements and report for a study that it ran from the start.
+statements and report for a study that it ran from the start. Every result compares two versions
+of a model that differ in one setting, and a lead above zero favors the candidate.
 """
 
 import array
@@ -23,19 +24,40 @@ from .store import clean
 from .study import Verdict
 
 STUDY = "world_model"
-MAIN = 10  # steps ahead
 MOVED = 50  # tenths of a millimetre
 TOLERANCE = 0.05  # millimetres, because saved paths are rounded to 0.1
 DRAWS = 4000
-METHOD = (
-    "World models predict V-JEPA 2 features from three past frames and the robot's actions. "
-    "The candidate trained on real actions and the baseline on shuffled actions, with the same "
-    "starting weights, batches and updates. Primary score is bowl position error per axis, 10 "
-    "steps ahead, over windows where the bowl moves. Each difference is shuffled error minus "
-    "real error in millimetres, so a positive value favors real actions. The result counts as "
-    "improved only if every training seed is positive and the 95% interval over recordings "
-    "excludes zero."
-)
+ARMS = ("candidate", "baseline")
+# Words for the first studies, which were saved before other settings could be compared.
+FIRST = {
+    "compare": "actions",
+    "models": {
+        "candidate": {"label": "Real actions", "words": "trained on real actions"},
+        "baseline": {
+            "label": "Shuffled actions",
+            "words": "trained on shuffled actions",
+        },
+    },
+}
+
+
+def method(encoders, candidate, baseline, main):
+    return (
+        f"World models predict {encoders} features from recent frames and the robot's actions. "
+        f"The candidate is the model {candidate} and the baseline is the one {baseline}. "
+        "Everything else is the same, including the training moments and, where the setting "
+        "allows it, the starting weights. Primary score is bowl position error per axis, "
+        f"{main} steps ahead, over windows where the bowl moves. Each difference is baseline "
+        "error minus candidate error in millimetres, so a positive value favors the candidate. "
+        "A version counts as better only if it leads in every training seed and the 95% "
+        "interval over recordings excludes zero."
+    )
+
+
+def question(compare, candidate, baseline):
+    if compare == "actions":
+        return "Does training on the robot's real actions help a world model predict the bowl?"
+    return f"Does a world model predict the bowl better with {candidate} than with {baseline}?"
 
 
 # What else a result may report at each horizon, and the columns it is measured on.
@@ -51,28 +73,34 @@ def squares(export, horizons, folder):
     actions = [o.id for o in export.actions]
     shape = len(models) * len(export.seeds) * len(actions)
     ways = {
-        "real": ("real", "recorded"),
-        "shuffled": ("shuffled", "recorded"),
-        "other": ("real", "other"),
+        "candidate": ("candidate", "recorded"),
+        "baseline": ("baseline", "recorded"),
+        "other": ("candidate", "other"),
     }
+    read = [f"reader_{arm}" for arm in ARMS]
     parts = {
         h: {"bowl_moving": slice(3, 6)}
         | {k: v for k, v in OTHERS.items() if getattr(export.results[str(h)], k)}
         for h in horizons
     }
     found = {
-        h: {part: {way: [] for way in ("count", "still", *ways)} for part in parts[h]}
+        h: {
+            part: {way: [] for way in ("count", "still", *read, *ways)}
+            for part in parts[h]
+        }
         for h in horizons
     }
     for r in export.recordings:
         raw, _ = world.file(r.paths.name, folder)
         if len(raw) != shape * r.starts * export.horizon * 12 or any(
-            len(row) != 6 for row in r.positions + r.reader
+            len(row) != 6 for row in r.positions + r.readers[0] + r.readers[1]
         ):
             raise ValueError("Saved paths have an unexpected size.")
         paths = array.array("h", raw)
         if sys.byteorder == "big":
             paths.byteswap()
+        # Format 1 reported this the way its reader saw the object.
+        now = r.readers[0] if export.format == 1 else r.positions
         bowl = [row[3:] for row in r.positions]
         steps = [math.dist(a, b) for a, b in zip(bowl[:-1], bowl[1:], strict=True)]
         for h in horizons:
@@ -97,8 +125,11 @@ def squares(export, horizons, folder):
 
                 block["count"].append(len(rows))
                 block["still"].append(
-                    [sum(gap(r.reader[r.first_start + i], i) for i in rows)]
+                    [sum(gap(now[r.first_start + i], i) for i in rows)]
                 )
+                for name, seen in zip(read, r.readers, strict=True):
+                    later = r.first_start + h
+                    block[name].append([sum(gap(seen[later + i], i) for i in rows)])
                 for way, (model, action) in ways.items():
                     sums = []
                     for s in range(len(export.seeds)):
@@ -126,7 +157,7 @@ def measure(folder=None):
     if not export:
         raise ValueError("No saved forecasts.")
     horizons = sorted(int(h) for h in export.results)
-    if MAIN not in horizons:
+    if export.main not in horizons:
         raise ValueError("The main measure is missing.")
     found = squares(export, horizons, folder)
     seeds, every = range(len(export.seeds)), range(len(export.recordings))
@@ -135,12 +166,10 @@ def measure(folder=None):
     def compare(block, claimed):
         ours = {
             way: [rms(block[way], block["count"], every, s) for s in seeds]
-            for way in ("real", "shuffled")
+            for way in ARMS
         }
-        for way, reported in (
-            ("real", claimed.real_mm),
-            ("shuffled", claimed.shuffled_mm),
-        ):
+        for way in ARMS:
+            reported = getattr(claimed, f"{way}_mm")
             if len(reported) != len(ours[way]) or any(
                 abs(a - b) > TOLERANCE for a, b in zip(ours[way], reported, strict=True)
             ):
@@ -159,16 +188,20 @@ def measure(folder=None):
                     k: round(statistics.fmean(v), 3) for k, v in checked.items()
                 }
         leads[str(h)] = round(
-            statistics.fmean(ours["shuffled"]) - statistics.fmean(ours["real"]), 3
+            statistics.fmean(ours["baseline"]) - statistics.fmean(ours["candidate"]), 3
         )
-        if h == MAIN:
+        if h == export.main:
             main = ours
-    block = found[MAIN]["bowl_moving"]
+    block = found[export.main]["bowl_moving"]
+    floor = {k: rms(block[f"reader_{k}"], block["count"], every, 0) for k in ARMS}
+    claimed = export.results[str(export.main)].reader_mm
+    if any(abs(floor[k] - claimed[k]) > TOLERANCE for k in ARMS):
+        raise ValueError("The recomputed reading errors differ from the reported ones.")
 
     def lead(pick):
         return statistics.fmean(
-            rms(block["shuffled"], block["count"], pick, s)
-            - rms(block["real"], block["count"], pick, s)
+            rms(block["baseline"], block["count"], pick, s)
+            - rms(block["candidate"], block["count"], pick, s)
             for s in seeds
         )
 
@@ -177,30 +210,42 @@ def measure(folder=None):
     drawn = sorted(lead(rng.choices(usable, k=len(usable))) for _ in range(DRAWS))
     interval = [round(drawn[int(DRAWS * q)], 3) for q in (0.025, 0.975)]
     differences = [
-        round(b - a, 3) for a, b in zip(main["real"], main["shuffled"], strict=True)
+        round(b - a, 3)
+        for a, b in zip(main["candidate"], main["baseline"], strict=True)
     ]
     outcome = "Tied"
     if min(differences) > 0 and interval[0] > 0:
         outcome = "Improved"
     elif max(differences) < 0 and interval[1] < 0:
         outcome = "Declined"
-    if (outcome == "Improved") != export.uses_actions:
-        # With few recordings the range can end almost exactly at zero. Two honest resamples
-        # may then disagree, and the careful answer is that the result is not clear.
+    if outcome != {"candidate": "Improved", "baseline": "Declined"}.get(
+        export.better, "Tied"
+    ):
+        # Format 1 had no word for a baseline that was better. Otherwise, with few recordings
+        # the range can end almost exactly at zero. Two honest resamples may then disagree, and
+        # the careful answer is that the result is not clear.
         share = sum(v <= 0 for v in drawn) / DRAWS
-        if min(differences) <= 0 or abs(share - 0.025) > 0.015:
-            raise ValueError("The recomputed decision differs from the reported one.")
-        outcome = "Tied"
+        alike = min(differences) > 0 or max(differences) < 0
+        edge = alike and abs(min(share, 1 - share) - 0.025) <= 0.015
+        level = min(abs(d) for d in differences) <= TOLERANCE / 10
+        if not (export.format == 1 and outcome == "Declined"):
+            if not (edge or level):
+                raise ValueError(
+                    "The recomputed decision differs from the reported one."
+                )
+            outcome = "Tied"
     if world.read(folder)[1] != sha:
         raise ValueError("Saved forecasts changed during the check.")
     return {
         "manifest": sha,
         "synthetic": export.synthetic,
-        "horizon": MAIN,
+        "compare": export.compare,
+        "models": {m.id: {"label": m.label, "words": m.words} for m in export.models},
+        "horizon": export.main,
         "windows": sum(block["count"]),
         "recordings": len(every),
-        "real_mm": [round(v, 3) for v in main["real"]],
-        "shuffled_mm": [round(v, 3) for v in main["shuffled"]],
+        "candidate_mm": [round(v, 3) for v in main["candidate"]],
+        "baseline_mm": [round(v, 3) for v in main["baseline"]],
         "wrong_actions_mm": round(
             statistics.fmean(
                 rms(block["other"], block["count"], every, s) for s in seeds
@@ -208,6 +253,7 @@ def measure(folder=None):
             3,
         ),
         "stays_still_mm": round(rms(block["still"], block["count"], every, 0), 3),
+        "reader_mm": {k: round(v, 3) for k, v in floor.items()},
         "lead_by_horizon_mm": leads,
         "differences": differences,
         "delta": round(statistics.fmean(differences), 3),
@@ -217,23 +263,48 @@ def measure(folder=None):
     } | ({"others": others} if others else {})
 
 
+def current(v):
+    """Measurements in today's form. The first studies saved them under other names."""
+    if "compare" in v:
+        return v
+    names = {"real_mm": "candidate_mm", "shuffled_mm": "baseline_mm"}
+    made = FIRST | {names.get(k, k): value for k, value in v.items()}
+    if "others" in v:
+        made["others"] = {
+            part: {
+                h: {"candidate": pair["real"], "baseline": pair["shuffled"]}
+                for h, pair in rows.items()
+            }
+            for part, rows in v["others"].items()
+        }
+    return made
+
+
+def same(found, saved):
+    """Whether a fresh recheck gives the saved measurements again."""
+    if "compare" in saved:
+        return found == saved
+    saved = current(saved)
+    return {k: found[k] for k in saved} == saved
+
+
 def claim(v):
     size = f"{abs(v['delta']):.1f} mm"
     wins = sum(d > 0 for d in v["differences"])
     runs = len(v["differences"])
     span = f"{v['interval'][0]:.1f} to {v['interval'][1]:.1f} mm"
     lead = f"had the lower error in {wins} of {runs} training runs. The 95% range of its lead is {span}."
-    if v["outcome"] == "Improved":
-        return f"The model trained on real actions predicted the moving bowl {size} more accurately, {v['horizon']} steps ahead. It {lead}"
-    if v["outcome"] == "Declined":
-        return f"The model trained on real actions predicted the moving bowl {size} less accurately, {v['horizon']} steps ahead. It {lead}"
-    return f"It is not clear whether training on real actions helped, {v['horizon']} steps ahead. That model {lead}"
+    first, second = (v["models"][k]["words"] for k in ARMS)
+    if v["outcome"] == "Tied":
+        return f"It is not clear whether the model {first} predicts the moving bowl better than the one {second}, {v['horizon']} steps ahead. The first {lead}"
+    how = "more" if v["outcome"] == "Improved" else "less"
+    return f"The model {first} predicted the moving bowl {size} {how} accurately than the one {second}, {v['horizon']} steps ahead. It {lead}"
 
 
 def misled(v):
-    """What wrong actions did to the model trained on real ones."""
+    """What wrong actions did to the candidate."""
     usual, wrong = (
-        f"{statistics.fmean(v['real_mm']):.1f}",
+        f"{statistics.fmean(v['candidate_mm']):.1f}",
         f"{v['wrong_actions_mm']:.1f}",
     )
     if usual == wrong:
@@ -242,50 +313,92 @@ def misled(v):
     return f"Giving it actions from other moments {did} its error from {usual} to {wrong} mm."
 
 
+def reading(v):
+    """Each encoder has its own position reader, so a comparison of encoders includes both."""
+    first, second = (f"{v['reader_mm'][k]:.1f}" for k in ARMS)
+    return f"On true frames, the position readers of the two encoders are off by {first} and {second} mm."
+
+
+def readers(v):
+    """Whether the winner's position reader alone could account for the lead of an encoder.
+
+    If both models predicted equally well, the lead could not be larger than the difference
+    between their readers. So a larger lead has to come partly from predicting better.
+    """
+    if v["compare"] != "encoder" or v["outcome"] == "Tied":
+        return ""
+    won, lost = ARMS if v["outcome"] == "Improved" else reversed(ARMS)
+    gap = v["reader_mm"][lost] - v["reader_mm"][won]
+    start = f" The position reader for {v['models'][won]['label']} is"
+    if gap <= 0:
+        return f"{start} no better on true frames, so it does not explain the lead."
+    much = "enough" if gap >= abs(v["delta"]) else "too little"
+    return f"{start} also {gap:.1f} mm better on true frames, {much} to explain the whole lead."
+
+
 def scope(v):
     return f"one task, one camera and {v['recordings']} validation recordings"
 
 
 def finding(v):
-    return f"{claim(v)} Limited to {scope(v)}."
+    v = current(v)
+    return f"{claim(v)}{readers(v)} Limited to {scope(v)}."
 
 
 def scripted(t, kind, _):
     """Fixed rules applied to the measured values. No model is called."""
     r = t["research"]
     v = r["verified"]
+    encoders = v["compare"] == "encoder"
+    first, second = (v["models"][k] for k in ARMS)
     pairs = dict(zip(r["config"]["seeds"], v["differences"], strict=True))
     if kind is research.Analysis:
-        return kind(
-            summary=f"{claim(v)} {misled(v)}",
-            limitation=f"The evidence covers {scope(v)}. Predictions for edited actions have not been checked in the simulator.",
-        )
+        limits = f"The evidence covers {scope(v)}. Predictions for edited actions have not been checked in the simulator."
+        if encoders:
+            limits += f" {reading(v)}"
+        return kind(summary=f"{claim(v)} {misled(v)}", limitation=limits)
     if kind is negotiation.Challenge:
-        # The least favorable seed is the hardest one for the claim to survive.
-        seed = min(pairs, key=pairs.get)
-        if pairs[seed] <= 0:
+        # The seed that fits the claim least is the hardest one for it to survive.
+        sign = -1 if v["outcome"] == "Declined" else 1
+        seed = min(pairs, key=lambda s: sign * pairs[s])
+        size = f"{abs(pairs[seed]):.1f} mm"
+        if sign * pairs[seed] <= 0:
+            other = second if sign > 0 else first
             return kind(
                 seed=seed,
                 concern="variation",
-                summary=f"Seed {seed} favored the shuffled model by {-pairs[seed]:.1f} mm. Can the claim stand when a training run disagrees?",
+                summary=f"Seed {seed} favored the model {other['words']} by {size}. Can the claim stand when a training run disagrees?",
+            )
+        if encoders:
+            return kind(
+                seed=seed,
+                concern="interpretation",
+                summary=f"Seed {seed} has the smallest lead, {size}. {reading(v)} How much of the lead comes from reading positions instead of predicting?",
             )
         return kind(
             seed=seed,
             concern="generalization",
-            summary=f"Seed {seed} has the smallest lead, {pairs[seed]:.1f} mm. Every seed was scored on the same {v['recordings']} recordings of one task. What can be claimed beyond them?",
+            summary=f"Seed {seed} has the smallest lead, {size}. Every seed was scored on the same {v['recordings']} recordings of one task. What can be claimed beyond them?",
         )
     if kind is negotiation.Response:
         seed = r["negotiation"]["challenge"]["seed"]
-        meaning = {
-            "Improved": "This shows the model uses the robot's actions here. It does not show better planning, other tasks or other cameras.",
-            "Declined": "This does not show that the model uses the robot's actions.",
-            "Tied": "This does not show that the model uses the robot's actions.",
-        }[v["outcome"]]
+        clear = v["outcome"] != "Tied"
+        ahead = (second if v["outcome"] == "Declined" else first)["label"]
+        if v["compare"] == "actions":
+            meaning = (
+                "This shows the model uses the robot's actions here. It does not show better planning, other tasks or other cameras."
+                if v["outcome"] == "Improved"
+                else "This does not show that the model uses the robot's actions."
+            )
+        elif clear:
+            meaning = f"This favors {ahead} here. It does not show better planning, other tasks or other cameras."
+        else:
+            meaning = "This does not show that either setting is better."
         return kind(
             seed=seed,
             position="amend",
             outcome=v["outcome"],
-            summary=f"Nothing beyond {scope(v)}. I limit the claim to those. {meaning}",
+            summary=f"Nothing beyond {scope(v)}. I limit the claim to those. {meaning}{readers(v)}",
         )
     if kind is negotiation.Resolution:
         return kind(
@@ -296,10 +409,19 @@ def scripted(t, kind, _):
     return Verdict(
         summary=f"Accepted for {scope(v)} only. The controller recomputed the errors and the decision from the saved paths, and both matched. The test recordings stay sealed, so this is a development result.",
         decision="accept",
-        next_experiment="Run the same study on real robot recordings. Practice data only tests the machinery."
-        if v["synthetic"]
-        else "Carry out the edited actions in the simulator from the same starting moments and compare each outcome with the prediction. Do this before using the model for planning.",
+        next_experiment=following(v),
     )
+
+
+def following(v):
+    if v["synthetic"]:
+        return "Run the same study on real robot recordings. Practice data only tests the machinery."
+    if v["compare"] == "actions":
+        return "Carry out the edited actions in the simulator from the same starting moments and compare each outcome with the prediction. Do this before using the model for planning."
+    if v["outcome"] == "Tied":
+        return f"Keep {v['models']['baseline']['label']}. A clear answer needs more recordings or another task."
+    ahead = "baseline" if v["outcome"] == "Declined" else "candidate"
+    return f"Repeat the comparison on a second task before relying on {v['models'][ahead]['label']}."
 
 
 def source():
@@ -325,17 +447,20 @@ def create(e):
             "WAITING_FOR_HUMAN"
         }:
             raise ValueError("A review is already open. Finish or cancel it first.")
+    first, second = export.models
+    encoders = " and ".join(export.encoders.values())
+    asked = question(export.compare, first.label, second.label)
+    if export.compare == "actions":
+        asked = (
+            "Does the V-JEPA 2 world model use the robot's actions to predict the bowl?"
+        )
     return e.create(
-        Objective(
-            objective="Does the V-JEPA 2 world model use the robot's actions to predict the bowl?",
-            demo="training",
-            dollars=0,
-        ),
+        Objective(objective=asked, demo="training", dollars=0),
         research=dict(
             study=STUDY,
             config={"seeds": export.seeds, "negotiate": True, "configured": False},
             runs=[],
-            method=METHOD,
+            method=method(encoders, first.words, second.words, export.main),
             team={},
             phase="Verify",
         ),
@@ -354,21 +479,22 @@ def report(t, extra=()):
         "## Controller measurements",
         "\n".join(
             [
-                "| Seed | Real actions | Shuffled actions | Lead |",
+                f"| Seed | {v['models']['candidate']['label']} | {v['models']['baseline']['label']} | Lead |",
                 "|---|---|---|---|",
                 *(
                     f"| {seed} | {a:.2f} mm | {b:.2f} mm | {d:+.2f} mm |"
                     for seed, a, b, d in zip(
                         r["config"]["seeds"],
-                        v["real_mm"],
-                        v["shuffled_mm"],
+                        v["candidate_mm"],
+                        v["baseline_mm"],
                         v["differences"],
                         strict=True,
                     )
                 ),
             ]
         ),
-        f"{v['outcome']}. Mean lead {v['delta']:+.2f} mm, 95% interval {v['interval'][0]:.2f} to {v['interval'][1]:.2f} mm over {v['recordings']} recordings and {v['windows']} windows.",
+        f"{v['outcome']}. Mean lead {v['delta']:+.2f} mm, 95% interval {v['interval'][0]:.2f} to {v['interval'][1]:.2f} mm over {v['recordings']} recordings and {v['windows']} windows, {v['horizon']} steps ahead.",
+        f"On true frames the position reader is off by {v['reader_mm']['candidate']:.2f} mm for the first and {v['reader_mm']['baseline']:.2f} mm for the second. No forecast can look better than that.",
         "## Engineer",
         r["analysis"]["summary"],
         r["analysis"]["limitation"],
@@ -388,7 +514,7 @@ def bundle_files(e, t, folder=None):
     """Report, evidence and manifest, after repeating every check."""
     r = t["research"]
     negotiation.verify(e, t)
-    if measure(folder) != r["verified"]:
+    if not same(measure(folder), r["verified"]):
         raise ValueError("Measurements changed")
     manifest = ((folder or world.folder()) / "manifest.json").read_bytes()
     if verification.digest(manifest) != r["verified"]["manifest"]:
@@ -402,8 +528,9 @@ def bundle_files(e, t, folder=None):
 
 CONTRACT = study.Contract(
     settings=Strict,
-    choices=(),
+    choices=lambda _: {},
     jobs=lambda _: [],
+    about=lambda _: {},
     prepare=lambda *_: None,
     start=lambda *_: None,
     verify=lambda *_: measure(),

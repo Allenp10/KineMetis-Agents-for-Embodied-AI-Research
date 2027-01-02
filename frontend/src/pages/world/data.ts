@@ -10,32 +10,49 @@ export type Recording = {
   starts: number;
   pickup: number;
   positions: number[][];
-  reader: number[][];
+  /** What each model's position reader sees on the true frames. */
+  readers: number[][][];
   gripper: number[];
   sheet: FileInfo;
   paths: FileInfo;
   maps: FileInfo;
 };
+export type Version = "candidate" | "baseline";
+/** A lead above zero favors the candidate. */
 export type Result = {
   windows: number;
-  real_mm: number[];
-  shuffled_mm: number[];
-  mean_difference_mm: number;
-  interval_over_demonstrations: number[];
-  stays_still_mm: number[];
-  reader_on_true_future_mm: number[];
-  arm?: { windows: number; real_mm: number[]; shuffled_mm: number[] };
+  candidate_mm: number[];
+  baseline_mm: number[];
+  mean_lead_mm: number;
+  interval_over_recordings: number[];
+  stays_still_mm: number;
+  reader_mm: Record<Version, number>;
+  arm?: { windows: number; candidate_mm: number[]; baseline_mm: number[] };
+};
+export type Model = {
+  id: Version;
+  label: string;
+  /** Finishes a sentence about the model, such as "trained on real actions". */
+  words: string;
+  encoder: string;
+  history: number;
+  updates?: number;
+  recordings: number;
 };
 export type Export = {
   synthetic: boolean;
   task: string;
   benchmark: string;
-  encoder: string;
+  encoders: Record<string, string>;
+  compare: "actions" | "encoder" | "history" | "updates" | "recordings";
+  /** Steps ahead of the main measure. */
+  main: number;
+  seen_maps: number;
   split: string;
   rate_hz: number;
   horizon: number;
   columns: number;
-  models: Option[];
+  models: Model[];
   actions: Option[];
   seeds: number[];
   camera: {
@@ -44,15 +61,14 @@ export type Export = {
     fovy: number;
     size: number;
   };
-  training_recordings: number;
   recordings: Recording[];
   results: Record<string, Result>;
-  uses_actions: boolean;
+  better?: Version;
   recomputed: boolean;
   hashes: Record<string, string>;
 };
 /** One way to run the forecast. The recording and moment are shared. */
-export type Setup = { model: string; action: string; seed: number };
+export type Setup = { model: Version; action: string; seed: number };
 /** Millimetres. Arm is columns 0 to 2, bowl is 3 to 5. */
 export type Point = [number, number, number];
 export type Track = "bowl" | "arm";
@@ -86,6 +102,12 @@ export function project(p: Point, camera: Export["camera"]): [number, number] {
   return [half - (focal * x) / z, half + (focal * y) / z];
 }
 
+const place = (e: Export, s: Setup) =>
+  e.models.findIndex((o) => o.id === s.model);
+/** What the model's own position reader sees on a true frame. */
+export const reading = (e: Export, r: Recording, s: Setup, frame: number) =>
+  r.readers[place(e, s)][frame];
+
 /** Predicted positions for steps 1, 2, … up to the end of the recording. */
 export function forecast(
   e: Export,
@@ -95,7 +117,7 @@ export function forecast(
   start: number,
   track: Track,
 ): Point[] {
-  const m = e.models.findIndex((o) => o.id === s.model),
+  const m = place(e, s),
     a = e.actions.findIndex((o) => o.id === s.action),
     k = e.seeds.indexOf(s.seed);
   const row =
@@ -110,8 +132,18 @@ export function forecast(
   return made;
 }
 
-export const seenMap = (maps: Uint8Array, frame: number) =>
-  maps.subarray(frame * CELLS, (frame + 1) * CELLS);
+/** Patch colours of a true frame. Older files hold them once for both models. */
+export function seenMap(
+  e: Export,
+  r: Recording,
+  maps: Uint8Array,
+  s: Setup,
+  frame: number,
+) {
+  const block = e.seen_maps > 1 ? place(e, s) : 0;
+  const at = (block * r.steps + frame) * CELLS;
+  return maps.subarray(at, at + CELLS);
+}
 /** Predicted patch colours. Saved for recorded actions only. */
 export function predictedMap(
   e: Export,
@@ -121,10 +153,10 @@ export function predictedMap(
   start: number,
   step: number,
 ) {
-  const m = e.models.findIndex((o) => o.id === s.model),
-    k = e.seeds.indexOf(s.seed);
-  const row = (m * e.seeds.length + k) * r.starts + (start - r.first_start);
-  const at = (r.steps + row * e.horizon + step - 1) * CELLS;
+  const k = e.seeds.indexOf(s.seed);
+  const row =
+    (place(e, s) * e.seeds.length + k) * r.starts + (start - r.first_start);
+  const at = (e.seen_maps * r.steps + row * e.horizon + step - 1) * CELLS;
   return maps.subarray(at, at + CELLS);
 }
 

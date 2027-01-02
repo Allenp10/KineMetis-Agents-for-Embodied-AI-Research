@@ -63,7 +63,8 @@ def test_changed_or_unlisted_files_are_refused(saved):
     "change",
     [
         {"split": "test"},
-        {"format": 2},
+        {"format": 1},
+        {"format": 3},
         {"surprise": 1},
         {"recordings": []},
     ],

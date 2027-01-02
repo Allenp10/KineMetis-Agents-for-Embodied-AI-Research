@@ -47,7 +47,7 @@ Use `research status TASK_ID` with the returned ID. These examples run offline. 
 
 ## Run a world model study
 
-One command starts a whole study. KineMetis plans it, trains both models for three seeds, scores them, rechecks every error with separate code, has the scripted agents review the result and saves the finding. Nothing else needs to be typed.
+One command starts a whole study. KineMetis plans it, trains two versions of a model for three seeds, scores them, rechecks every error with separate code, has the scripted agents review the result and saves the finding. Nothing else needs to be typed.
 
 ```powershell
 .\kinemetis.cmd research run --protocol world_study --data practice
@@ -59,7 +59,20 @@ Practice data is made up, needs no GPU and takes about five minutes. Use `practi
 .\kinemetis.cmd research run --protocol world_study --data table_center --gpu-minutes 230 --allow-gpu
 ```
 
-Optional settings are `--seeds 0 1 2` and `--updates`, the most training updates per model. The agents may lower the updates to fit the limit, never raise them. At the limit the study pauses and keeps its checkpoint. Only one study can be open at a time.
+By default the study compares real with shuffled actions. Use `--compare` and `--candidate` for another question. This one asks whether DINOv2 beats V-JEPA 2:
+
+```powershell
+.\kinemetis.cmd research run --protocol world_study --data table_center --compare encoder --candidate dinov2 --gpu-minutes 240 --allow-gpu
+```
+
+| Option | Meaning |
+| --- | --- |
+| `--compare` | The one setting that differs: `actions`, `encoder`, `history`, `updates` or `recordings` |
+| `--candidate` | What the new version uses, for example `dinov2` or `5` |
+| `--encoder`, `--history`, `--updates`, `--recordings` | Fix a setting. For the compared setting, this is what the other version uses. |
+| `--seeds 0 1 2` | Three training seeds |
+
+The agents choose the settings that you leave out, within limits that the controller enforces. They may always shorten the training to fit the GPU limit. They cannot change anything you fixed. At the limit the study pauses and keeps its checkpoint. Only one study can be open at a time.
 
 `research status TASK_ID` shows the current job, its progress, the GPU time used and, at the end, the scores and the finding in one sentence. Pause, resume and cancel are on the World Models page. The study needs the [Linux environment](../worldmodel/README.md#run-a-study).
 
@@ -90,7 +103,7 @@ Both roles start read-only. To preauthorize **one** fixed offline study, generat
 .\kinemetis.cmd mcp config --role engineer --allow-study grid --grant-id lab-grid-001
 ```
 
-A world model study needs its recordings, and real recordings also need the GPU limit and its approval. The assistant cannot change either.
+A world model study needs its recordings, and real recordings also need the GPU limit and its approval. It takes the same options as above, except the seeds. The assistant cannot change any of them.
 
 ```powershell
 .\kinemetis.cmd mcp config --role engineer --allow-study world_study --data practice --grant-id lab-world-001

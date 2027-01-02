@@ -25,7 +25,7 @@ A report counts as checked only if code outside the agents' control computed the
 | Research step | GridWorld | World models |
 |---|---|---|
 | Choose a question | Person | Person |
-| Design | Agents may reorder a fixed list of learning rates | Person. The agents debate the plan before training and may only shorten it. The other settings are fixed in `datasets.py`. |
+| Design | Agents may reorder a fixed list of learning rates | Shared. A person picks what to compare and may fix any setting. The agents debate the plan before training and may choose the settings left open, within limits in `datasets.py` that code enforces. The scripted agents only shorten the training. |
 | Train and score | Automatic | Automatic. It resumes from its checkpoint after an interruption. |
 | Recheck | Automatic | Automatic, twice. `verify.py` recomputes every score from the saved forecasts. Then the app recomputes the errors and the decision with its own code, before the debate and again before publishing. |
 | Debate and finding | Automatic, scripted replies by default | Automatic, always with the debate. Scripted replies only. |
@@ -36,7 +36,7 @@ A report counts as checked only if code outside the agents' control computed the
 **Keep the core: one controller, one database writer, two agent roles, and code that owns the scores.** More agents would not fix what is missing. Change these five things:
 
 1. **The engineer proposes and the supervisor challenges, before any GPU time is spent.** Today the supervisor writes the hypothesis and also gives the final approval, so it reviews its own question. The challenge comes only after training. **Done for world models.**
-2. **Agent choices must drive the run.** Today the hypothesis and the engineering plan are saved as text. The runner never reads them. Agents affect a GridWorld round only by choosing which approved rate goes next, or by stopping it. **Started for world models:** if the agents agree to shorten the training, the run is shorter. Step 2 adds the other choices.
+2. **Agent choices must drive the run.** Today the hypothesis and the engineering plan are saved as text. The runner never reads them. Agents affect a GridWorld round only by choosing which approved rate goes next, or by stopping it. **Done for world models:** the encoder, past frames, training length and amount of data in an agreed plan are the ones that run.
 3. **One study contract.** General tasks, GridWorld rounds, the world-model review, the arm study, benchmarks and the seed queue each have their own path through the controller. A new study type should supply five things: allowed settings, jobs to run, a verifier, an outcome and a report. World models use it first. GridWorld follows once it works. The others stay as they are. **Done for world models**, in `study.py` and `world_study.py`.
 4. **A campaign above the study.** It holds the question, the limits, the list of every attempt and the stop rules. It is controller code, not a third agent.
 5. **Recovery without a person, where that is safe.** Today an interrupted run always waits for a human. A training job may resume by itself only from a saved checkpoint whose hash and settings match. Everything else keeps the current rule. **Done for world models**, at most three times per job.
@@ -86,12 +86,40 @@ That shows the app can be trusted to run this study. It is the same calculation 
 
 If 3 or 4 had failed, the result would have been reported as it was and the cause found before step 2.
 
+### Step 2 status (1 January 2027)
+
+**Built and tested. The comparison of DINOv2 with V-JEPA 2 has not run. It waits for your review.** It needs your approval for two things: downloading DINOv2 (1.2 GB) and using the GPU. Details are in [PROGRESS.md](../PROGRESS.md).
+
+- **Settings.** A study compares two versions of a model that differ in one setting: actions, encoder, past frames, training length or amount of data. The controller checks every value against its limits, and refuses a plan that goes outside them or changes something you fixed.
+- **Agents.** Whatever you leave open is theirs to choose, and the finished models have those settings. The scripted agents still only shorten the training. A live model that uses the other choices belongs to step 4.
+- **DINOv2.** The code is ready and was tested with a small random model. Nothing has been downloaded.
+
+**What the comparison takes.** These are estimates:
+
+| | Estimate | Where it comes from |
+|---|---|---|
+| Download | 1.2 GB, free, Apache 2.0 licence | The model page |
+| DINOv2 features | About 50 GPU minutes, mostly cooling | 6,986 pictures at the pace V-JEPA 2 kept on a hot GPU |
+| The study | 2.5 to 3 hours on the GPU. It pauses at the limit, suggested 240 minutes. | The first real study trained the same number of models in 137 minutes. The app estimates 179 for this one. |
+| Disk | About 4 GB | The model, and features the size of V-JEPA 2's |
+| GPU memory | About 4 GB free, so no games | The peak of the first real study |
+| Fees | None | Everything runs on this computer |
+
+**The rules for the encoder comparison, fixed before any DINOv2 score exists:**
+
+1. **Question.** Does a world model predict the moving bowl better with DINOv2 than with V-JEPA 2? DINOv2 is the candidate. Both are ViT-L models, and both see the same pictures, scaled to their own input size.
+2. **Same treatment.** Real actions, three past frames, 2,000 updates, all 34 training recordings and seeds 0, 1 and 2. Starting weights and training moments are the same. If the GPU limit forces shorter training, both get shorter.
+3. **Main measure.** Bowl error 25 steps ahead while the bowl moves, per axis, on the eight validation recordings. Errors at 1, 5 and 10 steps are reported but do not decide.
+4. **Decision.** One encoder is better only if it has the lower error in all three seeds and the 95% range of its average lead excludes zero. The rule is the same in both directions. Otherwise the answer is "no clear winner".
+5. **Position reader.** Each encoder gets its own, made in the same way before any world model is trained: three small networks, averaged, that learn from the same training recordings and the same 2,040 extra simulator pictures. The design was chosen with V-JEPA 2 and training recordings only. It is not changed after DINOv2 is scored.
+6. **What a win would mean.** The errors cover predicting features and reading positions from them together, because each encoder needs its own reader. Each reader's own error is reported next to the result, and the finding says whether the gap between the two readers is enough to explain the whole lead. If it is, the result is not evidence of better prediction.
+
 ### Known gaps
 
 | Gap | Why it matters | Fix in |
 |---|---|---|
 | Weights, features and forecasts exist only on one laptop | Losing the drive loses the evidence. The models can be rebuilt exactly in about 2 hours 20 minutes, but only from the prepared recordings and features. | Now, once you choose a second place |
-| **The bowl reader is the limit.** At 10 steps the model is wrong by about 11.0 mm, and the reader is wrong by 10.0 mm even on the true future image. | Only about 1 mm is left for a better model to show. DINOv2 against V-JEPA 2 could look like a tie, or measure the reader instead. | Before the step 2 comparison |
+| **The bowl reader still limits small differences.** Even on the true future image the new reader is wrong by 8.3 mm, down from 10.0. The V-JEPA 2 model is wrong by 11.0 mm at 10 steps and 13.0 mm at 25, so a better encoder has about 2.7 and 4.7 mm to gain. | A lead of a millimetre or two can come from the reader. That is why the encoder comparison uses 25 steps and reports each reader's own error. | Partly fixed. More tasks and cameras would help next. |
 | Eight validation recordings of one task | Enough for the large effect found so far, too few for many small ones | Step 3 |
 | Scripted agents cannot think of anything | The loop would run, but not do research | Step 4 |
 | The laptop overheats. Six models took 2 hours 18 minutes in the app and about 2 hours 40 minutes by hand. | Three or four studies of that size in a night | Step 4 limits |
@@ -104,8 +132,8 @@ Closed in step 1: GitHub's checks now lint and test the research code and run th
 | Decision | Recommendation | Needed by |
 |---|---|---|
 | A second place for the trained models, features and forecasts, about 3 GB | An external drive or your own cloud storage. They are too large for GitHub. | Now |
-| How to get around the reader limit | Make 25 steps the main measure for the encoder comparison and try a better reader, both fixed before any DINOv2 score exists | Step 2 |
-| Download DINOv2 (1.2 GB) and more LIBERO tasks (about 0.6 GB each) | Yes, at least two more tasks, one kept only for confirming wins | Steps 2 and 3 |
+| Download DINOv2 (1.2 GB), then run the encoder comparison: about 50 GPU minutes for its features, then a study with a limit of 240 | Yes to both. They finish step 2. | Now |
+| Download more LIBERO tasks (about 0.6 GB each) | Yes, at least two more, one kept only for confirming wins | Step 3 |
 | Approve each GPU run, or each campaign | Each campaign, with a fixed limit. Until you decide, every GPU run still needs your approval. | Step 4 |
 | Hosted or local model for the agents | Test both on one finished study with a planted error, then choose | Step 4 |
 

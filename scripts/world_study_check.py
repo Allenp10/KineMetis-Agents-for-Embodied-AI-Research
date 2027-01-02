@@ -13,6 +13,9 @@ Linux environment. No GPU, no model provider and no operator data are used.
     random    started over MCP. The actions are random numbers, so the finding must be "no
               improvement"
     tampered  a finished model is changed on disk, so there must be no finding
+    encoders  started from the command line. The new encoder is a blurred one, so the finding
+              must be that it predicts worse
+    agents    the engineer asks for other settings than usual. The finished models must have them
 """
 
 import json
@@ -53,8 +56,9 @@ def linux(script, *args):
 class Controller:
     """A real controller process on its own port and folder."""
 
-    def __init__(self, folder):
+    def __init__(self, folder, proposal=None):
         self.folder = folder
+        self.proposal = proposal
         self.token = operator_token(folder)
         self.start()
 
@@ -67,11 +71,21 @@ class Controller:
             "WORKER_MODEL": "offline",
             "SUPERVISOR_PROVIDER": "mock",
             "SUPERVISOR_MODEL": "offline",
+            "CHECK_PROPOSAL": json.dumps(self.proposal),
         }
         self.log = open(self.folder / "controller.log", "ab")
         code = (
-            "import socket, sys, uvicorn\n"
+            "import json, os, socket, sys, uvicorn\n"
+            "from backend import study, world_study\n"
             "from backend.main import create_app\n"
+            # The scripted engineer keeps the usual settings, so this asks for others.
+            "asked, usual = json.loads(os.environ['CHECK_PROPOSAL']), world_study.scripted\n"
+            "def scripted(t, kind, data):\n"
+            "    said = usual(t, kind, data)\n"
+            "    if asked and kind is study.Proposal:\n"
+            "        said = said.model_copy(update={'changes': asked})\n"
+            "    return said\n"
+            "world_study.scripted = scripted\n"
             "s = socket.socket(); s.bind(('127.0.0.1', 0))\n"
             "print('port', s.getsockname()[1], flush=True)\n"
             "app = create_app(sys.argv[1], 0.05)\n"
@@ -169,6 +183,22 @@ def weights(key):
     return dict(line.split() for line in text.splitlines())
 
 
+def settings(key):
+    """What the saved models say about themselves, and how many past frames they can take."""
+    code = (
+        "import json, sys, torch\n"
+        "from pathlib import Path\n"
+        "made = {}\n"
+        "for p in sorted(Path(sys.argv[1]).glob('*-[0-9].pt')):\n"
+        "    saved = torch.load(p, weights_only=True)\n"
+        "    version = json.loads(saved['identity'])['version']\n"
+        "    made[p.stem] = version | {'frames': len(saved['model']['when'])}\n"
+        "print(json.dumps(made))\n"
+    )
+    text = linux('"$base/venv/bin/python" -c "$1" "$base/studies/$2"', code, key)
+    return json.loads(text)
+
+
 def expect(ok, text):
     if not ok:
         raise AssertionError(text)
@@ -186,7 +216,7 @@ def plain(c, key):
 
 
 def broken(c, key):
-    c.wait(key, halfway("train-real-0"))
+    c.wait(key, halfway("train-candidate-0"))
     place = c.folder / "work" / key
     pids = linux(
         'for p in /proc/[0-9]*; do [ "$(readlink $p/cwd 2>/dev/null)" = "$1" ] '
@@ -195,8 +225,8 @@ def broken(c, key):
     ).split()
     expect(pids, "No training process was found.")
     linux('kill -9 "$@"', *pids)
-    c.wait(key, lambda t: job(t, "train-real-0")["attempts"] == 2)
-    c.wait(key, halfway("train-shuffled-1"))
+    c.wait(key, lambda t: job(t, "train-candidate-0")["attempts"] == 2)
+    c.wait(key, halfway("train-baseline-1"))
     c.crash()
     c.start()
     t = c.finish(key)
@@ -204,7 +234,7 @@ def broken(c, key):
     expect(t["research"]["verified"]["outcome"] == "Improved", "Wrong outcome.")
     attempts = {j["id"]: j["attempts"] for j in t["research"]["jobs"]}
     twice = {k for k, v in attempts.items() if v != 1}
-    expect(twice == {"train-real-0", "train-shuffled-1"}, f"Attempts: {attempts}")
+    expect(twice == {"train-candidate-0", "train-baseline-1"}, f"Attempts: {attempts}")
     return t
 
 
@@ -217,10 +247,11 @@ def random(c, key):
 
 def tampered(c, key):
     def trained(t):
-        return t["research"]["jobs"] and job(t, "train-real-0")["status"] == "done"
+        jobs = t["research"]["jobs"]
+        return jobs and job(t, "train-candidate-0")["status"] == "done"
 
     c.wait(key, trained)
-    linux('printf x >> "$base/studies/$1/real-0.pt"', key)
+    linux('printf x >> "$base/studies/$1/candidate-0.pt"', key)
     t = c.finish(key)
     expect(t["state"] == "WAITING_FOR_HUMAN", f"It ended as {t['state']}.")
     expect(not t.get("report"), "A report was published.")
@@ -228,11 +259,41 @@ def tampered(c, key):
     return t
 
 
+def encoders(c, key):
+    t = c.finish(key)
+    expect(t["state"] == "COMPLETED", t["gate"])
+    v = t["research"]["verified"]
+    expect(v["outcome"] == "Declined", t["research"]["finding"])
+    expect(v["horizon"] == 25, "It was not judged at 25 steps.")
+    found = {k: v["encoder"] for k, v in settings(key).items()}
+    wanted = {"candidate": "blurred", "baseline": "sharp"}
+    expect(
+        all(found[f"{arm}-{s}"] == e for arm, e in wanted.items() for s in range(3)),
+        f"The models used {found}.",
+    )
+    return t
+
+
+PROPOSAL = {"encoder": "blurred", "history": 5, "updates": 150, "recordings": 16}
+
+
+def agents(c, key):
+    t = c.finish(key)
+    expect(t["state"] == "COMPLETED", t["gate"])
+    for name, found in settings(key).items():
+        actions = "real" if name.startswith("candidate") else "shuffled"
+        wanted = PROPOSAL | {"actions": actions, "frames": PROPOSAL["history"]}
+        expect(found == wanted, f"{name} was trained with {found}.")
+    return t
+
+
 def start(c, name):
     """Send the one request that starts a study and return its ID."""
     study = ["--data", "practice_random" if name == "random" else "practice"]
-    if name == "broken":
+    if name in ("broken", "encoders"):
         command = ["research", "run", "--protocol", "world_study", *study]
+        if name == "encoders":
+            command += ["--compare", "encoder", "--candidate", "blurred"]
     elif name == "random":
         command = ["mcp", "call", "run_study", "--role", "engineer", *study]
         command += ["--allow-study", "world_study", "--grant-id", "check-random-001"]
@@ -252,12 +313,20 @@ def start(c, name):
     return json.loads(done.stdout)["id"]
 
 
-CASES = {"plain": plain, "broken": broken, "random": random, "tampered": tampered}
+CASES = {
+    "plain": plain,
+    "broken": broken,
+    "random": random,
+    "tampered": tampered,
+    "encoders": encoders,
+    "agents": agents,
+}
 
 
 def run(name):
     folder = Path(tempfile.mkdtemp(prefix=f"kinemetis-{name}-"))
-    c, key, began = Controller(folder), None, time.monotonic()
+    c = Controller(folder, PROPOSAL if name == "agents" else None)
+    key, began = None, time.monotonic()
     try:
         key = start(c, name)
         t = CASES[name](c, key)

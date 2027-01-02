@@ -10,6 +10,7 @@ from mcp.server import Server
 from mcp.server.stdio import stdio_server
 from pydantic import Field
 
+from . import world_study
 from .gateway import Grant
 from .messages import Strict
 from .settings import ROOT
@@ -42,12 +43,16 @@ def build_server(request, role="supervisor", grant: Grant | None = None):
         ),
         "task_status": (TaskId, "Read one task state and its available study metrics."),
     }
-    if grant:
+    if grant and grant.study:
+        plan = world_study.preview(grant.study)
         allowed["run_study"] = (
             Empty,
-            f"Submit one preauthorized offline {grant.protocol} simulation with fixed defaults. Never retry an uncertain submission."
-            if grant.protocol != "world_study"
-            else f"Submit one preauthorized world model study on {grant.data}, using at most {grant.gpu_minutes} GPU minutes. It then runs by itself. Follow it with task_status. Never retry an uncertain submission.",
+            f"Submit one preauthorized world model study on {grant.study.data}, using at most {grant.study.gpu_minutes} GPU minutes. {plan['question']} It then runs by itself. Follow it with task_status. Never retry an uncertain submission.",
+        )
+    elif grant:
+        allowed["run_study"] = (
+            Empty,
+            f"Submit one preauthorized offline {grant.protocol} simulation with fixed defaults. Never retry an uncertain submission.",
         )
 
     @server.list_tools()
@@ -100,7 +105,7 @@ async def serve(request, role, grant):
         await server.run(reader, writer, server.create_initialization_options())
 
 
-def launch_config(args):
+def launch_config(args, grant):
     cmd = [
         "-I",
         str(ROOT / "scripts" / "kinemetis.py"),
@@ -113,23 +118,19 @@ def launch_config(args):
         "--role",
         args.role,
     ]
-    if args.allow_study:
-        cmd.extend(["--allow-study", args.allow_study, "--grant-id", args.grant_id])
-        for flag, value in (
-            ("--data", args.data),
-            ("--updates", args.updates),
-            ("--gpu-minutes", args.gpu_minutes),
-        ):
-            if value:
-                cmd.extend([flag, str(value)])
-        if args.allow_gpu:
-            cmd.append("--allow-gpu")
+    if grant:
+        cmd.extend(["--allow-study", grant.protocol, "--grant-id", grant.grant_id])
+        chosen = grant.study.model_dump(exclude_unset=True) if grant.study else {}
+        for key, value in chosen.items():
+            cmd.append("--" + key.replace("_", "-"))
+            if value is not True:
+                cmd.append(str(value))
     return {"command": sys.executable, "args": cmd}
 
 
-async def client(args):
+async def client(args, grant):
     """The built-in client can only launch the bundled gateway."""
-    parameters = StdioServerParameters(**launch_config(args))
+    parameters = StdioServerParameters(**launch_config(args, grant))
     async with (
         stdio_client(parameters) as streams,
         ClientSession(*streams, read_timeout_seconds=timedelta(seconds=20)) as session,

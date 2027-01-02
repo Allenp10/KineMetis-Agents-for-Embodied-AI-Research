@@ -71,6 +71,49 @@ def test_encoder_input_and_pooling_keep_the_layout():
         encoders.pool(tokens, 5)
 
 
+def test_dinov2_gives_one_feature_per_cell_of_the_same_grid(tmp_path):
+    """A tiny random model stands in for the download, which only changes the numbers."""
+    torch = pytest.importorskip("torch")
+    from transformers import Dinov2Config, Dinov2Model
+
+    from worldmodel import encoders
+
+    torch.manual_seed(0)
+    tiny = Dinov2Config(
+        hidden_size=12,
+        num_hidden_layers=1,
+        num_attention_heads=2,
+        image_size=518,
+        patch_size=14,
+    )
+    Dinov2Model(tiny).save_pretrained(tmp_path)
+    encoder = encoders.MODELS["dinov2"](tmp_path, "cpu")
+    frames = torch.zeros(2, 256, 256, 3, dtype=torch.uint8)
+    frames[1, :32, 224:] = 255  # Only the top right corner differs.
+    made = encoder.encode(frames)
+    assert made.shape == (2, 256, 12)
+    embedded = encoder.model.embeddings(
+        encoders.prepare(frames, encoder.size).to(torch.float32)
+    )[:, 1:]
+    changed = (embedded[0] - embedded[1]).abs().amax(-1).reshape(16, 16) > 1e-4
+    assert changed[0, 15] and changed[:3, 13:].sum() == changed.sum()
+    alone = encoder.encode(frames[:1])
+    assert torch.allclose(alone[0], made[0], atol=1e-5)
+
+
+def test_processor_features_are_rounded_like_gpu_features():
+    torch = pytest.importorskip("torch")
+    from worldmodel import encoders
+
+    kept = torch.tensor([0.0, 1.0, -3.0, 1 + 2**-10, 1e-20])
+    assert torch.equal(encoders.rounded(kept)[:4], kept[:4])
+    assert encoders.rounded(torch.tensor([1 + 2**-12]))[0] == 1
+    layer = torch.nn.Sequential(torch.nn.Conv2d(1, 1, 1, bias=False))
+    layer[0].weight.data[:] = 1 + 2**-12
+    encoders.like_a_gpu(layer)
+    assert layer(torch.full((1, 1, 1, 1), 3 + 2**-12)).item() == 3
+
+
 def test_recorded_scene_paths_point_to_local_files():
     pytest.importorskip("av")
     from worldmodel.contract import localise
@@ -99,6 +142,27 @@ def test_stopped_write_leaves_no_finished_file(tmp_path):
     with pytest.raises(RuntimeError):
         prepare.finish(tmp_path / "a.npy", stop)
     assert not (tmp_path / "a.npy").exists()
+
+
+def test_a_record_of_files_is_never_replaced_by_a_different_one(tmp_path):
+    import json
+
+    from worldmodel import prepare
+
+    path = tmp_path / "manifest.json"
+    old = {"demos": {"demo_1": {"steps": 5, "frames_sha256": "a", "other": "b"}}}
+    path.write_text(json.dumps(old))
+    same = {"demos": {"demo_1": {"steps": 5, "frames_sha256": "a"}}}
+    prepare.note(path, same)
+    assert json.loads(path.read_text()) == old
+    for wrong in (
+        {"demo_1": {"steps": 5, "frames_sha256": "c"}},
+        {"demo_2": {"steps": 5, "frames_sha256": "a"}},
+        {},
+    ):
+        with pytest.raises((SystemExit, AttributeError)):
+            prepare.note(path, {"demos": wrong})
+    assert json.loads(path.read_text()) == old
 
 
 def test_hot_gpu_pauses_until_cool():
@@ -167,27 +231,70 @@ def test_windows_never_cross_recordings():
     assert rows == [2, 3, 8]
     owner = [0] * 6 + [1] * 5
     assert all(owner[r - 2] == owner[r + 2] for r in rows)
+    # A version that sees more frames starts later, and so does the one it is compared with.
+    assert dynamics.starts([8, 7], 2, first=4).tolist() == [4, 5, 12]
 
 
-def test_forecast_cannot_see_the_future_and_reacts_to_actions():
+@pytest.mark.parametrize("history", [1, 2, 3, 5])
+def test_forecast_cannot_see_the_future_and_reacts_to_actions(history):
     torch = pytest.importorskip("torch")
     from worldmodel import dynamics
 
     torch.manual_seed(0)
-    model = dynamics.Dynamics(width=8, size=16, layers=1, heads=2, cells=4).eval()
-    seen, actions = torch.randn(1, 3, 4, 8), torch.randn(1, 6, 7)
+    model = dynamics.Dynamics(
+        width=8, size=16, layers=1, heads=2, cells=4, history=history
+    ).eval()
+    seen = torch.randn(1, history, 4, 8)
+    actions = torch.randn(1, history - 1 + 4, 7)
     start = list(dynamics.rollout(model, seen, actions, 4))
     assert torch.equal(start[3], seen[:, -1])  # An untrained model predicts no change.
     torch.nn.init.normal_(model.outputs.weight)
     before = list(dynamics.rollout(model, seen, actions, 4))
     later = actions.clone()
-    later[:, 4] += 1  # Used from the third predicted step onwards.
+    later[:, history + 1] += 1  # Used from the third predicted step onwards.
     after = list(dynamics.rollout(model, seen, later, 4))
     assert torch.equal(before[0], after[0]) and torch.equal(before[1], after[1])
     assert not torch.allclose(before[2], after[2])
 
 
-def test_both_arms_draw_the_same_windows():
+def test_history_changes_no_other_starting_weight():
+    torch = pytest.importorskip("torch")
+    from worldmodel import dynamics
+
+    def start(history):
+        torch.manual_seed(5)
+        return dynamics.Dynamics(
+            width=8, size=16, layers=1, heads=2, history=history
+        ).state_dict()
+
+    usual = start(3)
+    for history in (1, 2, 5):
+        other = start(history)
+        assert len(other["when"]) == history
+        kept = min(history, 3)
+        assert torch.equal(other["when"][-kept:], usual["when"][-kept:])
+        assert all(torch.equal(other[k], usual[k]) for k in usual if k != "when")
+
+
+def test_smaller_sets_of_recordings_are_nested_and_differ_between_seeds():
+    pytest.importorskip("torch")
+    from worldmodel import dynamics
+    from worldmodel.prepare import Changed
+
+    names = [f"demo_{i}" for i in range(12)]
+    listing = {"demos": {n: {"split": "train"} for n in names}}
+    listing["demos"]["demo_99"] = {"split": "validation"}
+    few, more = (dynamics.chosen(listing, n, 0) for n in (4, 8))
+    assert (
+        len(few) == 4 and set(few) < set(more) and more == sorted(more, key=names.index)
+    )
+    assert dynamics.chosen(listing, 12, 0) == names
+    assert dynamics.chosen(listing, 4, 1) != few
+    with pytest.raises(Changed):
+        dynamics.chosen(listing, 13, 0)
+
+
+def test_both_versions_draw_the_same_windows():
     torch = pytest.importorskip("torch")
     from worldmodel import dynamics
 
@@ -204,19 +311,23 @@ def test_three_seed_rule_needs_every_seed_and_a_clear_interval():
     rng = np.random.default_rng(0)
     demos = np.repeat(np.arange(8), 40)
     base = rng.uniform(0.9, 1.1, (3, len(demos))) * 3e-4
-    better = seeds.combine(base * 0.5, base, demos)
-    assert seeds.holds(better)
+    good = seeds.combine(base * 0.5, base, demos)
+    assert seeds.better(good) == "candidate" and good["mean_lead_mm"] > 0
     assert np.allclose(
-        better["real_mm"], np.array(better["shuffled_mm"]) * 0.5**0.5, 0.01
+        good["candidate_mm"], np.array(good["baseline_mm"]) * 0.5**0.5, 0.01
     )
-    assert not seeds.holds(seeds.combine(base, base * 0.5, demos))
+    # The same rule holds in the other direction.
+    swapped = seeds.combine(base, base * 0.5, demos)
+    assert seeds.better(swapped) == "baseline"
+    assert swapped["lead_mm"] == [-v for v in good["lead_mm"]]
+    assert seeds.better(seeds.combine(base, base, demos)) is None
     # A large average lead does not hide one seed that lost.
     mixed = base * np.array([0.2, 0.2, 1.1])[:, None]
     result = seeds.combine(mixed, base, demos)
-    assert result["mean_difference_mm"] < 0 and not seeds.holds(result)
+    assert result["mean_lead_mm"] > 0 and seeds.better(result) is None
     # A lead that comes from one demonstration is not a clear interval.
     lucky = base * np.where(demos == 0, 0.2, 1.01)
-    assert not seeds.holds(seeds.combine(lucky, base, demos))
+    assert seeds.better(seeds.combine(lucky, base, demos)) is None
 
 
 def test_scored_windows_stay_inside_one_recording():
@@ -276,22 +387,32 @@ def test_exported_positions_and_camera_projection():
 def practice(tmp_path_factory):
     """The made-up dataset, and a network small enough to train in seconds."""
     torch = pytest.importorskip("torch")
-    from worldmodel import datasets, dynamics, synthetic
+    from worldmodel import datasets, synthetic
 
     torch.set_num_threads(2)
     root = tmp_path_factory.mktemp("practice")
     synthetic.write(root, "practice")
-    scale = datasets.Scale(
-        size=16, layers=1, heads=2, dropout=0.1, batch=4, reader_updates=20
-    )
-    return root, dynamics.Data(root, "cpu"), scale
+    scale = datasets.Scale(size=16, layers=1, heads=2, dropout=0.1, batch=4)
+    return root, data.listing(root, ["sharp", "blurred"]), scale
 
 
-def fit(practice, folder, resume=None, identity="same settings", stop=None, arm="real"):
+def version(**changes):
+    usual = {"actions": "real", "encoder": "sharp", "history": 3}
+    return usual | {"updates": 16, "recordings": 24} | changes
+
+
+@pytest.fixture(scope="module")
+def lessons(practice):
+    from worldmodel import dynamics
+
+    root, listing, _ = practice
+    return dynamics.Lessons(root, listing, version(), 0, "cpu")
+
+
+def fit(practice, lessons, folder, resume=None, identity="same settings", stop=None):
     """Train for 16 updates. `stop` breaks the run after that checkpoint, like a crash."""
     from worldmodel import dynamics
 
-    _, data, scale = practice
     said = []
 
     def tell(kind, **values):
@@ -299,8 +420,9 @@ def fit(practice, folder, resume=None, identity="same settings", stop=None, arm=
         if kind == "checkpoint" and values["step"] == stop:
             raise KeyboardInterrupt
 
+    given = (version(), 2, practice[2], identity, resume, tell)
     try:
-        dynamics.train(data, folder, arm, 0, 16, scale, identity, resume, tell)
+        dynamics.train(lessons, folder, "candidate", 0, *given)
     except KeyboardInterrupt:
         pass
     return [values for kind, values in said if kind == "checkpoint"]
@@ -312,73 +434,146 @@ def weights(path):
     return torch.load(path, weights_only=True)["model"]
 
 
-def test_resumed_training_gives_the_same_weights(practice, tmp_path):
+def test_resumed_training_gives_the_same_weights(practice, lessons, tmp_path):
     import torch
 
     whole, broken = tmp_path / "whole", tmp_path / "broken"
-    fit(practice, whole)
-    saved = fit(practice, broken, stop=8)
-    assert not (broken / "real-0.pt").exists()
-    after = fit(practice, broken, resume=saved[-1])
+    fit(practice, lessons, whole)
+    saved = fit(practice, lessons, broken, stop=8)
+    assert not (broken / "candidate-0.pt").exists()
+    after = fit(practice, lessons, broken, resume=saved[-1])
     assert saved[-1]["step"] == 8 and after[0]["step"] == 10
-    first, second = weights(whole / "real-0.pt"), weights(broken / "real-0.pt")
+    first, second = (weights(f / "candidate-0.pt") for f in (whole, broken))
     assert first.keys() == second.keys()
     assert all(torch.equal(first[k], second[k]) for k in first)
     # Only the newest two checkpoints are kept.
-    assert len(list((broken / "real-0").glob("*.pt"))) == 2
+    assert len(list((broken / "candidate-0").glob("*.pt"))) == 2
 
 
-def test_a_checkpoint_is_used_only_if_hash_and_settings_match(practice, tmp_path):
+def test_a_checkpoint_is_used_only_if_hash_and_settings_match(
+    practice, lessons, tmp_path
+):
     from worldmodel.prepare import Changed, sha256
 
-    saved = fit(practice, tmp_path, stop=4)[-1]
+    saved = fit(practice, lessons, tmp_path, stop=4)[-1]
     with pytest.raises(Changed):
-        fit(practice, tmp_path, resume=saved, identity="other settings")
+        fit(practice, lessons, tmp_path, resume=saved, identity="other settings")
     with pytest.raises(Changed):
-        fit(practice, tmp_path, resume=saved | {"sha256": "0" * 64})
-    file = tmp_path / "real-0" / "4.pt"
+        fit(practice, lessons, tmp_path, resume=saved | {"sha256": "0" * 64})
+    file = tmp_path / "candidate-0" / "4.pt"
     with pytest.raises(Changed):
-        fit(practice, tmp_path, resume={"step": 2, "sha256": sha256(file)})
+        fit(practice, lessons, tmp_path, resume={"step": 2, "sha256": sha256(file)})
     file.write_bytes(file.read_bytes() + b"x")
     with pytest.raises(Changed):
-        fit(practice, tmp_path, resume=saved)
-    assert not (tmp_path / "real-0.pt").exists()
+        fit(practice, lessons, tmp_path, resume=saved)
+    assert not (tmp_path / "candidate-0.pt").exists()
 
 
-def test_both_arms_start_from_the_same_weights(practice):
+def test_both_versions_start_from_the_same_weights(practice, lessons):
     import torch
 
     from worldmodel import dynamics
 
-    _, data, scale = practice
-    one, two, other = (dynamics.build(data, s, 16, scale)[0] for s in (3, 3, 4))
+    scale = practice[2]
+    one, two, other = (
+        dynamics.build(lessons, s, version(), scale)[0] for s in (3, 3, 4)
+    )
     pairs = list(zip(one.parameters(), two.parameters(), strict=True))
     assert all(torch.equal(a, b) for a, b in pairs)
     assert not torch.equal(one.place, other.place)
 
 
-def test_invalid_numbers_stop_training(practice, tmp_path, monkeypatch):
+def test_invalid_numbers_stop_training(practice, lessons, tmp_path, monkeypatch):
     from worldmodel import dynamics
     from worldmodel.prepare import Diverged
 
     monkeypatch.setattr(dynamics, "feature_error", lambda *_: float("nan"))
     with pytest.raises(Diverged):
-        fit(practice, tmp_path)
-    assert not (tmp_path / "real-0.pt").exists()
+        fit(practice, lessons, tmp_path)
+    assert not (tmp_path / "candidate-0.pt").exists()
 
 
 def test_changed_recordings_are_refused(tmp_path):
     pytest.importorskip("torch")
-    from worldmodel import dynamics, synthetic
+    from worldmodel import dynamics, reader, synthetic
     from worldmodel.prepare import Changed
 
     synthetic.write(tmp_path, "practice_random")
-    file = sorted((tmp_path / "features").iterdir())[0]
-    raw = bytearray(file.read_bytes())
-    raw[-1] ^= 1
-    file.write_bytes(raw)
+    listing = data.listing(tmp_path, ["sharp"])
+    for folder in ("features", "extra/features"):
+        file = tmp_path / folder / f"{next(iter(listing['extra']))}.npy"
+        raw = bytearray(file.read_bytes())
+        raw[-1] ^= 1
+        file.write_bytes(raw)
     with pytest.raises(Changed):
-        dynamics.Data(tmp_path, "cpu")
+        dynamics.Lessons(tmp_path, listing, version(), 0, "cpu")
+    with pytest.raises(Changed):
+        reader.extras(tmp_path, listing, "sharp", list(listing["extra"]))
+
+
+def test_an_encoder_must_cover_exactly_these_recordings(practice, tmp_path):
+    import json
+    import shutil
+
+    root = tmp_path / "copy"
+    shutil.copytree(practice[0], root)
+    path = root / "features-blurred.json"
+    good = json.loads(path.read_text())
+    for part in ("demos", "extra"):
+        less = dict(list(good[part].items())[1:])
+        path.write_text(json.dumps(good | {part: less}))
+        with pytest.raises(data.Unprepared):
+            data.listing(root, ["blurred"])
+    path.write_text(json.dumps(good | {"manifest_sha256": "0" * 64}))
+    with pytest.raises(data.Unprepared):
+        data.listing(root, ["blurred"])
+    path.unlink()
+    with pytest.raises(data.Unprepared):
+        data.listing(root, ["blurred"])
+    assert data.listing(root, ["sharp"])["encoders"] == {"sharp": "0" * 64}
+
+
+def test_scaling_never_uses_recordings_outside_the_training_set(practice):
+    import torch
+
+    from worldmodel import dynamics
+
+    root, listing, _ = practice
+    few = dynamics.Lessons(root, listing, version(recordings=4), 1, "cpu")
+    assert few.names[:4] == dynamics.chosen(listing, 4, 1)
+    assert few.names[4:] == dynamics.held(listing)
+    own = few.tokens[: sum(few.lengths[:4])].float()
+    assert own.mean((0, 1)).abs().max() < 0.01
+    assert torch.allclose(own.std((0, 1)), torch.ones(own.shape[-1]), atol=0.01)
+    rows, others = few.windows(2)
+    assert rows.max() < sum(few.lengths[:4]) <= others.min()
+
+
+def test_positions_do_not_depend_on_how_a_model_scaled_its_features(
+    practice, lessons, tmp_path
+):
+    """The same reader measures every model, also one that learned from fewer recordings."""
+    import torch
+
+    from worldmodel import dynamics, reader
+
+    root, listing, _ = practice
+    file = reader.make(lessons, root, listing, "sharp", tmp_path / "r.pt", 64, 60)
+    state = reader.load(file)
+    usual = reader.Positions(state, lessons.scaling, "cpu")
+    assert usual.same
+    few = dynamics.Lessons(root, listing, version(recordings=4), 0, "cpu")
+    other = reader.Positions(state, few.scaling, "cpu")
+    assert not other.same
+    row, mine = (sum(d.lengths[:-1]) for d in (few, lessons))
+    first = usual(lessons.tokens[mine : mine + 20])
+    assert np.array_equal(first, state["validation"][-lessons.lengths[-1] :][:20])
+    second = other(few.tokens[row : row + 20])
+    assert np.abs(first - second).max() < 0.002
+    assert first.shape == (20, 6) and first.dtype == np.float64
+    truth = lessons.positions[mine : mine + 20]
+    assert np.sqrt(((first - truth) ** 2).mean()) < 0.03
+    assert torch.equal(usual.convert(lessons.tokens[:2]), lessons.tokens[:2].float())
 
 
 def test_practice_data_is_repeatable_and_never_writes_the_test_split(
@@ -388,7 +583,7 @@ def test_practice_data_is_repeatable_and_never_writes_the_test_split(
 
     from worldmodel import synthetic
 
-    root, data_, _ = practice
+    root, listing, _ = practice
     synthetic.write(tmp_path, "practice")
     first, second = (
         json.loads((p / "manifest.json").read_text()) for p in (root, tmp_path)
@@ -397,7 +592,12 @@ def test_practice_data_is_repeatable_and_never_writes_the_test_split(
     sealed = data.split_demos([f"demo_{i}" for i in range(34)])["test"]
     assert not set(sealed) & set(first["demos"])
     written = {p.stem for p in (root / "features").iterdir()}
-    assert written == set(first["demos"]) and len(data_.lengths["validation"]) == 5
+    assert written == set(first["demos"])
+    splits = [r["split"] for r in listing["demos"].values()]
+    assert splits.count("validation") == 5 and splits.count("train") == 24
+    # Extra pictures come from training recordings only.
+    pictures = {p.stem for p in (root / "extra" / "frames").iterdir()}
+    assert pictures == {n for n, r in listing["demos"].items() if r["split"] == "train"}
     # Every step of a moving bowl is clearly above the 5 mm that counts as moving.
     for name in first["demos"]:
         with np.load(root / "frames" / f"{name}.npz") as saved:
@@ -421,91 +621,202 @@ def test_practice_actions_explain_the_motion_only_when_they_should(practice, tmp
     assert fits[0] > 0.99 and fits[1] < 0.05
 
 
-@pytest.fixture(scope="module")
-def result(practice, tmp_path_factory):
+COMPARISONS = {
+    "actions": (
+        {
+            "candidate": version(updates=8),
+            "baseline": version(updates=8, actions="shuffled"),
+        },
+        2,
+        10,
+    ),
+    "encoder": (
+        {
+            arm: version(updates=8, encoder=encoder, history=5, recordings=10)
+            for arm, encoder in (("candidate", "blurred"), ("baseline", "sharp"))
+        },
+        4,
+        25,
+    ),
+    "history": (
+        {
+            "candidate": version(updates=8, history=1),
+            "baseline": version(updates=8, history=4),
+        },
+        3,
+        25,
+    ),
+}
+
+
+def quiet(*_, **__):
+    pass
+
+
+@pytest.fixture(scope="module", params=COMPARISONS)
+def finished(request, practice, tmp_path_factory):
     """One finished three-seed result on practice data. It is checked, not judged."""
-    from worldmodel import dynamics, seeds
+    import json
 
-    _, data, scale = practice
-    folder = tmp_path_factory.mktemp("result")
+    from worldmodel import dynamics, reader, seeds
 
-    def quiet(*_, **__):
-        pass
-
+    root, listing, scale = practice
+    versions, first, main = COMPARISONS[request.param]
+    folder = tmp_path_factory.mktemp(request.param)
+    (folder / "data.json").write_text(json.dumps(listing))
+    for encoder in {v["encoder"] for v in versions.values()}:
+        everything = dynamics.Lessons(root, listing, version(encoder=encoder), 0, "cpu")
+        file = folder / f"reader-{encoder}.pt"
+        reader.make(everything, root, listing, encoder, file, 32, 20)
     for seed in range(3):
-        for arm in dynamics.ARMS:
-            dynamics.train(data, folder, arm, seed, 8, scale, "x", None, quiet)
-        dynamics.forecast(data, folder, seed, scale, quiet)
-    seeds.combine_runs(folder, [0, 1, 2])
-    return folder
+        for arm, chosen in versions.items():
+            lessons = dynamics.Lessons(root, listing, chosen, seed, "cpu")
+            dynamics.train(
+                lessons, folder, arm, seed, chosen, first, scale, "x", None, quiet
+            )
+        dynamics.forecast(
+            root, listing, folder, seed, versions, first, scale, "cpu", quiet
+        )
+    seeds.combine_runs(folder, [0, 1, 2], main)
+    return request.param, folder
 
 
-def test_separate_code_confirms_an_untouched_result(practice, result):
+only_actions = pytest.mark.parametrize("finished", ["actions"], indirect=True)
+
+
+def test_separate_code_confirms_an_untouched_result(practice, finished):
     from worldmodel import verify
 
-    assert verify.check_result(practice[0], result, [0, 1, 2], 2) == []
-    assert (result / "seeds-checked.json").exists()
+    compare, folder = finished
+    versions, first, main = COMPARISONS[compare]
+    given = (practice[0], folder, [0, 1, 2], versions, first)
+    assert verify.check_result(*given, main, 2) == []
+    assert (folder / "seeds-checked.json").exists()
+    # The same files do not pass for other settings.
+    wrong = verify.check_result(*given[:4], first + 1, main, 2)
+    assert wrong and not (folder / "seeds-checked.json").exists()
+    assert verify.check_result(*given, 5, 2)[0][0] == "main"
 
 
+def test_the_page_shows_exactly_the_scored_forecasts(
+    practice, finished, tmp_path, monkeypatch
+):
+    import json
+    from dataclasses import replace
+
+    from worldmodel import datasets, export, verify
+
+    compare, folder = finished
+    if compare != "actions":
+        # The edited actions take most of the time and do not depend on the comparison.
+        few = {k: export.ACTIONS[k] for k in ("recorded", "other")}
+        monkeypatch.setattr(export, "ACTIONS", few)
+    versions, first, main = COMPARISONS[compare]
+    given = (practice[0], folder, [0, 1, 2], versions, first, main)
+    verify.check_result(*given, 2)
+    job = {"versions": versions, "first": first, "main": main, "compare": compare}
+    about = replace(datasets.DATASETS["practice"], scale=practice[2])
+    path = export.build(practice[0], folder, tmp_path / "page", job, about)
+    made = json.loads(path.read_text())
+    assert made["format"] == 2 and made["compare"] == compare and made["main"] == main
+    assert made["largest_gap_to_scored_mm"] < 0.5
+    assert [m["id"] for m in made["models"]] == ["candidate", "baseline"]
+    assert made["models"][0]["label"] != made["models"][1]["label"]
+    assert set(made["encoders"]) == set(practice[1]["encoders"])
+    one = made["recordings"][0]
+    assert one["first_start"] == first and one["starts"] == one["steps"] - 1 - first
+    paths = np.fromfile(tmp_path / "page" / f"{one['name']}-paths.bin", "<i2")
+    shape = (2, 3, len(made["actions"]), one["starts"], 25, 6)
+    assert paths.size == np.prod(shape)
+    with np.load(folder / "forecasts-1.npz") as saved:
+        scored = saved["baseline_10"][: one["starts"]]
+    shown = paths.reshape(shape)[1, 1, 0, :, 9] / 1e4
+    inside = ~np.isnan(scored[:, 0])
+    assert np.abs(shown[inside] - scored[inside]).max() < 0.0006
+    maps = np.fromfile(tmp_path / "page" / f"{one['name']}-maps.bin", np.uint8)
+    frames = 2 * one["steps"] + 2 * 3 * one["starts"] * 25
+    assert maps.size == frames * 64 * 3
+
+
+@only_actions
 @pytest.mark.parametrize("part", ["bowl_moving", "bowl_still", "arm"])
 @pytest.mark.parametrize(
-    "key", ["real_mm", "stays_still_mm", "mean_difference_mm", "windows"]
+    "key", ["candidate_mm", "stays_still_mm", "mean_lead_mm", "reader_mm", "windows"]
 )
-def test_separate_code_finds_one_wrong_number(practice, result, tmp_path, part, key):
+def test_separate_code_finds_one_wrong_number(practice, finished, tmp_path, part, key):
     import json
     import shutil
 
     from worldmodel import verify
 
     folder = tmp_path / "copy"
-    shutil.copytree(result, folder)
+    shutil.copytree(finished[1], folder)
     report = json.loads((folder / "seeds.json").read_text())
     block = report["horizons"]["25"][part]
     if isinstance(block[key], list):
         block[key][2] += 0.02
+    elif isinstance(block[key], dict):
+        block[key]["baseline"] += 0.02
     else:
         block[key] += 0.02 if key != "windows" else 1
     (folder / "seeds.json").write_text(json.dumps(report))
-    wrong = verify.check_seeds(practice[0], folder)
+    wrong = verify.check_seeds(practice[0], practice[1], folder, 2, 10)
     assert len(wrong) == 1 and wrong[0][:3] == [25, part, key]
 
 
-def test_separate_code_notices_other_weights(practice, result, tmp_path):
-    """Forecasts must come from the saved models, not only add up."""
+@only_actions
+@pytest.mark.parametrize("kind", ["model", "reader"])
+def test_separate_code_notices_other_weights(practice, finished, tmp_path, kind):
+    """Forecasts must come from the saved models and readers, not only add up."""
     import shutil
+
+    import torch
 
     from worldmodel import verify
 
     folder = tmp_path / "copy"
-    shutil.copytree(result, folder)
-    shutil.copy(folder / "real-1.pt", folder / "real-0.pt")
-    wrong, _ = verify.check_features(practice[0], folder, [0, 1, 2], 2)
-    assert wrong and {w[0] for w in wrong} == {0}
-    assert "shuffled" not in {w[1] for w in wrong}
+    shutil.copytree(finished[1], folder)
+    if kind == "model":
+        shutil.copy(folder / "candidate-1.pt", folder / "candidate-0.pt")
+    else:
+        state = torch.load(folder / "reader-sharp.pt", weights_only=True)
+        state["centre"][4] += 0.003
+        torch.save(state, folder / "reader-sharp.pt")
+    versions, first, _ = COMPARISONS["actions"]
+    given = (practice[0], practice[1], folder, [0, 1, 2], versions, first, 2)
+    wrong, *_ = verify.check_models(*given)
+    if kind == "model":
+        assert wrong and {w[0] for w in wrong} == {0}
+        assert "baseline" not in {w[1] for w in wrong}
+    else:
+        # Found in the reader's own readings, and in every forecast that it read.
+        ways = {"candidate", "baseline", "wrong_actions"}
+        assert {w[1] for w in wrong} == {"sharp"} | ways
 
 
-def test_wrong_decision_or_interval_is_found(practice, result, tmp_path):
+@only_actions
+def test_wrong_decision_or_interval_is_found(practice, finished, tmp_path):
     import json
     import shutil
 
     from worldmodel import verify
 
     folder = tmp_path / "copy"
-    shutil.copytree(result, folder)
+    shutil.copytree(finished[1], folder)
     original = json.loads((folder / "seeds.json").read_text())
 
     def check(change):
         report = json.loads(json.dumps(original))
         change(report)
         (folder / "seeds.json").write_text(json.dumps(report))
-        return verify.check_seeds(practice[0], folder)
+        return verify.check_seeds(practice[0], practice[1], folder, 2, 10)
 
     def flip(report):
-        report["uses_actions_across_seeds"] = not report["uses_actions_across_seeds"]
+        report["better"] = None if report["better"] else "candidate"
 
     def narrow(report):
         block = report["horizons"]["5"]["arm"]
-        block["interval_over_demonstrations"] = [block["mean_difference_mm"]] * 2
+        block["interval_over_recordings"] = [block["mean_lead_mm"]] * 2
 
     assert [w[0] for w in check(flip)] == ["decision"]
     assert [w[:3] for w in check(narrow)] == [[5, "arm", "interval"]]
@@ -566,3 +877,22 @@ def test_robot_data_checks_pass_or_fail(where, value, text):
     assert len(wrong) == 1 and text in wrong[0]
     assert contract.judge(good_contract() | {"demos": {}})
     assert contract.judge(good_contract() | {"control_hz": 10})
+
+
+def test_labels_name_the_setting_that_differs():
+    from worldmodel import datasets
+
+    both = version(encoder="dinov2", history=1, recordings=8)
+    said = {k: datasets.describe(k, both) for k in both}
+    assert said == {
+        "actions": ("Real actions", "trained on real actions"),
+        "encoder": ("DINOv2", "using DINOv2"),
+        "history": ("1 past frame", "that sees 1 past frame"),
+        "updates": ("16 updates", "trained for 16 updates"),
+        "recordings": ("8 recordings", "trained on 8 recordings"),
+    }
+    for about in datasets.DATASETS.values():
+        limits = about.limits()
+        assert about.encoders[0] in limits["encoder"]
+        assert about.history in limits["history"] and about.updates in limits["updates"]
+        assert about.training in limits["recordings"]

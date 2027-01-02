@@ -5,12 +5,13 @@ import json
 import zipfile
 
 import pytest
+import world_fixture
 from conftest import local_client
 from test_flow import H
 from test_research import terminal
 from world_fixture import write
 
-from backend import negotiation, world_review
+from backend import negotiation, world, world_review
 
 URL = "/api/world-model/review"
 
@@ -39,7 +40,8 @@ def test_review_reaches_a_limited_verdict(saved):
     r = t["research"]
     v = r["verified"]
     # Errors follow from the made-up drift: (10 steps * rate + seed) / 10 mm.
-    assert v["real_mm"] == [4.0, 4.1, 4.2] and v["shuffled_mm"] == [14.0, 14.1, 14.2]
+    assert v["candidate_mm"] == [4.0, 4.1, 4.2]
+    assert v["baseline_mm"] == [14.0, 14.1, 14.2]
     assert v["differences"] == [10, 10, 10] and v["interval"] == [10, 10]
     assert v["outcome"] == "Improved"
     assert v["manifest"] == client.get("/api/world-model").json()["sha256"]
@@ -66,14 +68,14 @@ def test_review_reaches_a_limited_verdict(saved):
 
 
 @pytest.mark.parametrize(
-    "shuffled,outcome,concern",
-    [((2, 2, 2), "Declined", "variation"), ((14, 14, 2), "Tied", "variation")],
+    "baseline,outcome,concern",
+    [((2, 2, 2), "Declined", "generalization"), ((14, 14, 2), "Tied", "variation")],
 )
 def test_unfavorable_results_are_reported_as_they_are(
-    saved, shuffled, outcome, concern
+    saved, baseline, outcome, concern
 ):
     folder, client = saved
-    write(folder, shuffled=shuffled)
+    write(folder, baseline=baseline)
     t = review(client)
     assert t["state"] == "COMPLETED", t["gate"]
     r = t["research"]
@@ -82,8 +84,87 @@ def test_unfavorable_results_are_reported_as_they_are(
     assert "does not show that the model uses" in t["report"]
 
 
+def compare_encoders(folder, **rates):
+    """Two encoders, whose position readers are off by 0.3 and 0.5 mm."""
+    usual = {
+        "actions": "real",
+        "encoder": "sharp",
+        "history": 3,
+        "updates": 100,
+        "recordings": 24,
+    }
+    versions = {"candidate": usual | {"encoder": "blurred"}, "baseline": usual}
+    return write(folder, compare="encoder", versions=versions, **rates)
+
+
+@pytest.mark.parametrize("best", ["candidate", "baseline"])
+def test_either_encoder_can_win(saved, best):
+    folder, client = saved
+    other = "baseline" if best == "candidate" else "candidate"
+    compare_encoders(folder, **{best: (4, 4, 4), other: (14, 14, 14)})
+    t = review(client)
+    assert t["state"] == "COMPLETED", t["gate"]
+    r, v = t["research"], t["research"]["verified"]
+    assert v["horizon"] == 25 and v["reader_mm"] == {"candidate": 0.5, "baseline": 0.3}
+    assert v["outcome"] == {"candidate": "Improved", "baseline": "Declined"}[best]
+    label = v["models"][best]["label"]
+    assert f"This favors {label} here" in t["report"]
+    # Nobody may read this as a result about prediction alone.
+    assert r["negotiation"]["challenge"]["concern"] == "interpretation"
+    words = {
+        "candidate": "is no better on true frames, so it does not explain the lead.",
+        "baseline": "also 0.2 mm better on true frames, too little to explain the whole lead.",
+    }
+    assert words[best] in t["report"] and words[best] in world_review.finding(v)
+    assert "off by 0.5 and 0.3 mm" in r["analysis"]["limitation"]
+    assert "robot's actions here" not in t["report"]
+
+
+def test_a_better_reader_is_not_mistaken_for_better_prediction(saved, monkeypatch):
+    folder, client = saved
+    monkeypatch.setitem(world_fixture.READS, "blurred", 60)
+    compare_encoders(folder, candidate=(5, 5, 5), baseline=(4, 4, 4))
+    t = review(client)
+    v = t["research"]["verified"]
+    assert v["outcome"] == "Declined" and -5.7 < v["delta"] < 0
+    words = "also 5.7 mm better on true frames, enough to explain the whole lead."
+    assert words in t["report"] and words in world_review.finding(v)
+
+
+def test_results_of_the_first_studies_still_count(saved):
+    """Format 1 had other names for the same numbers."""
+    folder, client = saved
+    write(folder)
+    found = world_review.measure(folder)
+    old = write(folder, old=True)
+    assert old["format"] == 1 and "better" not in old
+    t = review(client)
+    assert t["state"] == "COMPLETED", t["gate"]
+    v = t["research"]["verified"]
+    # Only the file differs, and how the reader saw the object that stays still.
+    apart = ("manifest", "stays_still_mm")
+    assert {k: v[k] for k in v if k not in apart} == {
+        k: found[k] for k in found if k not in apart
+    }
+    shown = client.get("/api/world-model").json()
+    assert shown["export"]["better"] == "candidate" and shown["export"]["main"] == 10
+    assert shown["sha256"] == world.read(folder)[1] == v["manifest"]
+
+
+def test_old_measurements_are_compared_under_their_old_names(tmp_path):
+    write(tmp_path, old=True)
+    found = world_review.measure(tmp_path)
+    names = {"candidate_mm": "real_mm", "baseline_mm": "shuffled_mm"}
+    gone = ("compare", "models")
+    saved = {names.get(k, k): value for k, value in found.items() if k not in gone}
+    assert world_review.same(found, saved)
+    assert world_review.finding(saved) == world_review.finding(found)
+    saved["real_mm"] = [v - 1 for v in saved["real_mm"]]
+    assert not world_review.same(found, saved)
+
+
 def alter_score(made):
-    made["results"]["10"]["real_mm"][0] -= 1
+    made["results"]["10"]["candidate_mm"][0] -= 1
 
 
 def alter_windows(made):
@@ -91,10 +172,20 @@ def alter_windows(made):
 
 
 def alter_decision(made):
-    made["uses_actions"] = False
+    made["better"] = None
 
 
-@pytest.mark.parametrize("alter", [alter_score, alter_windows, alter_decision])
+def alter_winner(made):
+    made["better"] = "baseline"
+
+
+def alter_reading(made):
+    made["results"]["10"]["reader_mm"]["baseline"] -= 0.2
+
+
+@pytest.mark.parametrize(
+    "alter", [alter_score, alter_windows, alter_decision, alter_winner, alter_reading]
+)
 def test_wrong_claims_stop_before_the_agents_speak(saved, alter):
     folder, client = saved
     made = write(folder)
@@ -117,7 +208,7 @@ def test_forecasts_changed_during_the_review_are_not_published(saved, monkeypatc
 
     def change(t, kind, data):
         if kind is world_review.Verdict:
-            write(folder, real=(5, 5, 5))
+            write(folder, candidate=(5, 5, 5))
         return original(t, kind, data)
 
     monkeypatch.setattr(world_review, "scripted", change)
@@ -129,7 +220,7 @@ def test_export_is_blocked_after_the_forecasts_change(saved):
     folder, client = saved
     write(folder)
     t = review(client)
-    write(folder, real=(5, 5, 5))
+    write(folder, candidate=(5, 5, 5))
     assert client.get(f"/api/research/{t['id']}/bundle").status_code == 409
     sha = client.get("/api/world-model").json()["sha256"]
     assert sha != t["research"]["verified"]["manifest"]
@@ -172,5 +263,5 @@ def test_only_one_review_runs_at_a_time(tmp_path, monkeypatch):
     ],
 )
 def test_wrong_actions_are_described_as_measured(wrong, text):
-    said = world_review.misled({"real_mm": [3, 4, 5], "wrong_actions_mm": wrong})
+    said = world_review.misled({"candidate_mm": [3, 4, 5], "wrong_actions_mm": wrong})
     assert text in said

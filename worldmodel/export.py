@@ -1,7 +1,8 @@
-"""Save everything the World Models page shows. Trains only the small position readers.
+"""Save everything the World Models page shows. Trains nothing.
 
-    camera   read the camera's position from the simulator, so paths can be drawn on images
-    build    roll every model out from every validation frame and write the page's files
+`build` rolls both versions out from every validation moment and writes the page's files. A
+study calls it last. The command line only offers `camera`, which reads the camera's position
+from the simulator once, so paths can be drawn on images.
 
 Sliders on the page read these files. Nothing there starts a GPU job. Only validation
 recordings are written. The test split is never opened.
@@ -18,10 +19,10 @@ from pathlib import Path
 
 import numpy as np
 
-from worldmodel.datasets import DATASETS
+from worldmodel.datasets import ENCODERS, describe
 
 HORIZON = 25
-MODELS = {"real": "Real actions", "shuffled": "Shuffled actions"}
+ARMS = ("candidate", "baseline")
 ACTIONS = {
     "recorded": "As recorded",
     "other": "From another moment",
@@ -134,7 +135,7 @@ def sheet(frames, path):
     Image.fromarray(page).save(path, "WEBP", quality=88, method=4)
 
 
-def describe(path):
+def describe_file(path):
     raw = path.read_bytes()
     return {
         "name": path.name,
@@ -143,53 +144,82 @@ def describe(path):
     }
 
 
-def roll(model, readers, data, rows, windows, room, scaling, colours=None):
+def roll(model, read, data, rows, windows, room, history, colours=None):
     """Positions (n, HORIZON, 6) in metres and patch colours, NaN or 0 past the recording."""
     import torch
 
-    from worldmodel.dynamics import HISTORY, mixed, rollout, span
-    from worldmodel.readout import read
+    from worldmodel.dynamics import mixed, rollout, span
 
-    centre, spread = scaling
     places = np.full((len(rows), HORIZON, 6), np.nan)
     maps = np.zeros((len(rows), HORIZON, 64, 3), np.uint8) if colours else None
     with torch.inference_mode():
         for begin in range(0, len(rows), 64):
             part = rows[begin : begin + 64].to(data.device)
-            seen = data.tokens[span(part, 1 - HISTORY, 1)].float()
+            seen = data.tokens[span(part, 1 - history, 1)].float()
+            told = windows[begin : begin + 64].float()
             with mixed(data.device):
-                made = rollout(
-                    model, seen, windows[begin : begin + 64].float(), HORIZON
-                )
-                made = list(made)
+                made = list(rollout(model, seen, told, HORIZON))
             for step, frame in enumerate(made):
                 keep = room[begin : begin + 64] > step
                 if not keep.any():
                     break
                 frame = frame.float()
-                guess = torch.stack([read(r, frame) for r in readers]).mean(0).double()
-                guess = (guess * spread + centre).cpu().numpy()
-                places[begin : begin + 64, step][keep] = guess[keep]
+                places[begin : begin + 64, step][keep] = read(frame)[keep]
                 if colours:
-                    maps[begin : begin + 64, step][keep] = colours(frame)[keep]
+                    shown = colours(read.convert(frame))
+                    maps[begin : begin + 64, step][keep] = shown[keep]
     return places, maps
 
 
-def build(root, folder, target, about, tell=lambda *_, **__: None):
+def told(data, rows, history):
+    """Scaled actions for each choice on the page, as (rows, history - 1 + HORIZON, 7)."""
+    import torch
+
+    from worldmodel.dynamics import span
+
+    last = len(data.tokens) - 1
+    window = data.actions[span(rows, 1 - history, HORIZON).clamp(max=last)]
+    donors = span(rows.roll(len(rows) // 2 + 1), 1 - history, HORIZON)
+    made = {"recorded": window, "other": data.actions[donors.clamp(max=last)]}
+    middle, spread = (
+        data.scaling[k].to(data.device) for k in ("action_mean", "action_scale")
+    )
+    before = data.actions[rows - 1] * spread + middle
+    past, future = window[:, : history - 1], window[:, history - 1 :]
+    for kind in ACTIONS:
+        if kind not in made:
+            edited = change(kind, future * spread + middle, before)
+            made[kind] = torch.cat([past, (edited - middle) / spread], dim=1)
+    return made
+
+
+def encoder_colours(root, listing, encoder, device):
+    """Patch colours from every training recording, in the position reader's scaling."""
+    from worldmodel.dynamics import Data
+
+    names = [n for n, r in listing["demos"].items() if r["split"] == "train"]
+    data = Data(root, listing, encoder, names, device)
+    data.scale(data.measure(len(names)))
+    return Colours(data.tokens)
+
+
+def same_as_scored(paths, scored, room):
+    """Largest gap in millimetres between these forecasts and the ones that were scored."""
+    worst = 0.0
+    for h in (1, 5, 10, 25):
+        gap = np.abs(paths[:, h - 1] - scored[h])
+        if (np.isnan(gap[:, 0]) != (room < h)).any():
+            raise ValueError("The windows differ from the scored ones.")
+        worst = max(worst, 1000 * float(np.nanmax(gap)))
+    return worst
+
+
+def build(root, folder, target, job, about, tell=lambda *_, **__: None):
     """Write the page's files for one checked three-seed result. Returns the manifest path."""
     import torch
 
-    from worldmodel.dynamics import (
-        HISTORY,
-        Data,
-        fit_readers,
-        network,
-        rest,
-        span,
-        starts,
-    )
+    from worldmodel.dynamics import rest, restore, starts
     from worldmodel.prepare import sha256
-    from worldmodel.readout import read
 
     made = target.with_name("partial-" + target.name)
     if made.exists():
@@ -200,93 +230,74 @@ def build(root, folder, target, about, tell=lambda *_, **__: None):
     checked = json.loads((folder / "seeds-checked.json").read_text())
     if checked["seeds_sha256"] != seeds_sha:
         raise ValueError("The result changed after it was rechecked.")
-    source = json.loads((root / "manifest.json").read_text())
-    data = Data(root, about.device)
-    readers, *scaling = fit_readers(data, about.scale, tell)
-    with torch.inference_mode():
-        now = torch.stack([read(r, data.tokens) for r in readers]).mean(0).double()
-        reader = (now * scaling[1] + scaling[0]).cpu().numpy()
-        colours = Colours(data.tokens[: data.count])
-        seen_maps = np.concatenate([colours(p) for p in data.tokens.split(256)])
-    lengths = data.lengths["validation"]
-    rows = starts(lengths, 1) + data.count
-    ends = data.count + np.cumsum(lengths)
-    room = ends[np.searchsorted(ends, rows.numpy(), side="right")] - 1 - rows.numpy()
-    here = rows.to(data.device)
-    window = span(here, 1 - HISTORY, HORIZON).clamp(max=len(data.tokens) - 1)
-    donors = here.roll(len(rows) // 2 + 1)
-    middle, spread = data.action_scaling
-    raw = data.actions[window] * spread + middle
-    past, future, before = raw[:, :2], raw[:, 2:], raw[:, 1]
-    windows = {"recorded": data.actions[window]}
-    windows["other"] = data.actions[
-        span(donors, 1 - HISTORY, HORIZON).clamp(max=len(data.tokens) - 1)
-    ]
-    for kind in ("hold", "half", "reverse", "open"):
-        edited = torch.cat([past, change(kind, future, before)], dim=1)
-        windows[kind] = (edited - middle) / spread
-    paths = np.full(
-        (len(MODELS), len(results["seeds"]), len(ACTIONS), len(rows), HORIZON, 6),
-        np.nan,
-    )
-    maps = np.zeros(
-        (len(MODELS), len(results["seeds"]), len(rows), HORIZON, 64, 3), np.uint8
-    )
-    checkpoints, worst = {}, 0.0
-    for m, arm in enumerate(MODELS):
-        for s, seed in enumerate(results["seeds"]):
-            rest(data.device, tell)
-            file = folder / f"{arm}-{seed}.pt"
-            checkpoints[f"{arm}-{seed}"] = sha256(file)
-            model = network(data, about.scale)
-            state = torch.load(file, map_location=data.device, weights_only=True)
-            model.load_state_dict(state["model"])
-            model.eval()
+    listing = json.loads((folder / "data.json").read_text())
+    versions, first, seeds = job["versions"], job["first"], results["seeds"]
+    device = torch.device(about.device)
+    checkpoints, seen, readers, worst, done = {}, [], [], 0.0, 0
+    paths = maps = None
+    for m, arm in enumerate(ARMS):
+        version = versions[arm]
+        colours = encoder_colours(root, listing, version["encoder"], device)
+        for s, seed in enumerate(seeds):
+            rest(device, tell)
+            model, data, read, measured, _ = restore(
+                root, listing, folder, arm, seed, version, about.scale, device
+            )
+            checkpoints[f"{arm}-{seed}"] = sha256(folder / f"{arm}-{seed}.pt")
+            if paths is None:
+                rows = starts(data.lengths, 1, first)
+                ends = np.cumsum(data.lengths)
+                line = rows.numpy()
+                room = ends[np.searchsorted(ends, line, side="right")] - 1 - line
+                shape = (len(ARMS), len(seeds), len(ACTIONS), len(rows), HORIZON, 6)
+                paths = np.full(shape, np.nan)
+                maps = np.zeros((*shape[:2], *shape[3:5], 64, 3), np.uint8)
+            if not s:
+                parts = data.tokens.split(256)
+                seen.append(np.concatenate([colours(read.convert(p)) for p in parts]))
+                readers.append(measured)
+            windows = told(data, rows.to(device), version["history"])
             for a, kind in enumerate(ACTIONS):
                 shown = colours if kind == "recorded" else None
                 paths[m, s, a], colour = roll(
-                    model, readers, data, rows, windows[kind], room, scaling, shown
+                    model,
+                    read,
+                    data,
+                    rows,
+                    windows[kind],
+                    room,
+                    version["history"],
+                    shown,
                 )
                 if shown:
                     maps[m, s] = colour
             # The page must show the same forecasts that were scored.
+            pairs = {"recorded": arm} | ({} if m else {"other": "wrong_actions"})
             with np.load(folder / f"forecasts-{seed}.npz") as saved:
-                pairs = [(arm, "recorded")]
-                if arm == "real":
-                    pairs.append(("real_wrong_actions", "other"))
-                for label, kind in pairs:
-                    for h in (1, 5, 10, 25):
-                        gap = paths[m, s, list(ACTIONS).index(kind), :, h - 1]
-                        gap = np.abs(gap - saved[f"{label}_{h}"])
-                        if (np.isnan(gap[:, 0]) != (room < h)).any():
-                            raise ValueError("The windows differ from the scored ones.")
-                        worst = max(worst, float(np.nanmax(gap)) * 1000)
-            tell(
-                "progress",
-                step=m * len(results["seeds"]) + s + 1,
-                steps=len(paths) * len(results["seeds"]),
-            )
+                for kind, way in pairs.items():
+                    scored = {h: saved[f"{way}_{h}"] for h in (1, 5, 10, 25)}
+                    mine = paths[m, s, list(ACTIONS).index(kind)]
+                    worst = max(worst, same_as_scored(mine, scored, room))
+            done += 1
+            tell("progress", step=done, steps=len(ARMS) * len(seeds))
     if worst > 0.5:
         raise ValueError("These forecasts do not match the scored ones.")
-    recordings, base, offset = [], data.count, 0
-    names = data.names[len(data.lengths["train"]) :]
-    for name, length in zip(names, lengths, strict=True):
-        if source["demos"][name]["split"] != "validation":
+    recordings, base, offset = [], 0, 0
+    for name, length in zip(data.names, data.lengths, strict=True):
+        if listing["demos"][name]["split"] != "validation":
             raise ValueError("Only validation recordings may be shown.")
-        count = length - HISTORY
+        count = length - 1 - first
         part = slice(offset, offset + count)
         own = slice(base, base + length)
-        if (
-            rows[offset] != base + HISTORY - 1
-            or rows[offset + count - 1] >= base + length
-        ):
+        if rows[offset] != base + first or rows[offset + count - 1] != own.stop - 2:
             raise ValueError("The start frames do not line up.")
         with np.load(root / "frames" / f"{name}.npz") as saved:
             sheet(saved["frames"], made / f"{name}.webp")
             actions = saved["actions"]
         (made / f"{name}-paths.bin").write_bytes(pack(paths[:, :, :, part]).tobytes())
         (made / f"{name}-maps.bin").write_bytes(
-            seen_maps[own].tobytes() + maps[:, :, part].tobytes()
+            b"".join(own_maps[own].tobytes() for own_maps in seen)
+            + maps[:, :, part].tobytes()
         )
         bowl = data.positions[own, 3:]
         travelled = np.linalg.norm(bowl - bowl[0], axis=1) > 0.005
@@ -294,60 +305,56 @@ def build(root, folder, target, about, tell=lambda *_, **__: None):
             {
                 "name": name,
                 "steps": length,
-                "first_start": HISTORY - 1,
+                "first_start": first,
                 "starts": count,
                 "pickup": int(travelled.argmax()),
                 "positions": pack(data.positions[own]).tolist(),
-                "reader": pack(reader[own]).tolist(),
+                "readers": [pack(r[own]).tolist() for r in readers],
                 "gripper": np.sign(actions[:, 6]).astype(int).tolist(),
-                "sheet": describe(made / f"{name}.webp"),
-                "paths": describe(made / f"{name}-paths.bin"),
-                "maps": describe(made / f"{name}-maps.bin"),
+                "sheet": describe_file(made / f"{name}.webp"),
+                "paths": describe_file(made / f"{name}-paths.bin"),
+                "maps": describe_file(made / f"{name}-maps.bin"),
             }
         )
         base, offset = base + length, offset + count
+    kept = ("windows", "candidate_mm", "baseline_mm")
+    more = ("mean_lead_mm", "interval_over_recordings", "stays_still_mm", "reader_mm")
+    models = []
+    for arm in ARMS:
+        label, words = describe(job["compare"], versions[arm])
+        models.append({"id": arm, "label": label, "words": words} | versions[arm])
     manifest = {
-        "format": 1,
+        "format": 2,
         "synthetic": about.synthetic,
         "task": about.task,
         "benchmark": about.benchmark,
-        "encoder": about.encoder,
+        "encoders": {k: ENCODERS[k].name for k in listing["encoders"]},
         "split": "validation",
         "rate_hz": about.rate_hz,
         "horizon": HORIZON,
-        "history": HISTORY,
         "columns": COLUMNS,
-        "models": [{"id": k, "label": v} for k, v in MODELS.items()],
+        "compare": job["compare"],
+        "main": job["main"],
+        "seen_maps": len(seen),
+        "models": models,
         "actions": [{"id": k, "label": v} for k, v in ACTIONS.items()],
-        "seeds": results["seeds"],
+        "seeds": seeds,
         "camera": json.loads((root / "camera.json").read_text()),
-        "training_recordings": len(data.lengths["train"]),
         "recordings": recordings,
         "results": {
-            h: {
-                k: block["bowl_moving"][k]
-                for k in (
-                    "windows",
-                    "real_mm",
-                    "shuffled_mm",
-                    "mean_difference_mm",
-                    "interval_over_demonstrations",
-                    "stays_still_mm",
-                    "reader_on_true_future_mm",
-                )
-            }
+            h: {k: block["bowl_moving"][k] for k in kept + more}
             | {
-                part: {k: block[part][k] for k in ("windows", "real_mm", "shuffled_mm")}
+                part: {k: block[part][k] for k in kept}
                 for part in ("bowl_still", "arm")
             }
             for h, block in results["horizons"].items()
         },
-        "uses_actions": results["uses_actions_across_seeds"],
+        "better": results["better"],
         "recomputed": True,
         "largest_gap_to_scored_mm": round(worst, 4),
         "hashes": {
-            "demonstrations": source["demonstrations_sha256"],
-            "encoder": source["encoder_sha256"],
+            "demonstrations": listing["demonstrations_sha256"],
+            **{f"encoder {k}": v for k, v in listing["encoders"].items()},
             "results": seeds_sha,
             **checkpoints,
         },
@@ -365,25 +372,11 @@ def build(root, folder, target, about, tell=lambda *_, **__: None):
 
 def main():
     parser = argparse.ArgumentParser()
-    stages = parser.add_subparsers(dest="stage", required=True)
-    one = stages.add_parser("camera")
-    one.add_argument("file")
-    one.add_argument("folder")
-    one.add_argument("--bddl", required=True)
-    two = stages.add_parser("build")
-    two.add_argument("data", choices=sorted(DATASETS))
-    two.add_argument("folder")
-    two.add_argument("results")
-    two.add_argument("output")
-    args = parser.parse_args()
-    if args.stage == "camera":
-        return camera(args)
-    about = DATASETS[args.data]
-    if about.device == "cuda":
-        from worldmodel.dynamics import limit_memory
-
-        limit_memory()
-    print(build(Path(args.folder), Path(args.results), Path(args.output), about))
+    parser.add_argument("stage", choices=("camera",))
+    parser.add_argument("file")
+    parser.add_argument("folder")
+    parser.add_argument("--bddl", required=True)
+    camera(parser.parse_args())
 
 
 if __name__ == "__main__":
