@@ -157,6 +157,14 @@ So a confirmed win can be trusted, but a real lead of 1 mm will usually be misse
 | Confirm a known win, real against shuffled actions, on a new task | About 2 hours | GPU |
 | Optional: repeat the encoder comparison on both new tasks. With three times the recordings, a 1 mm lead would be found about seven times in ten instead of one in three, if the tasks behave alike. | About 4 hours | GPU |
 
+**The first campaign on real recordings, fixed on 2 January 2027 before either new task was downloaded.** You approved this part the same day, except for the optional line.
+
+- **For searching:** `plate_ramekin`, the task "pick up the black bowl between the plate and the ramekin and place it on the plate". Any study may use it, like the first task.
+- **Kept for confirming:** `next_to_plate`, the task "pick up the black bowl next to the plate and place it on the plate". It is the second set of both other tasks. Only the repeat of a campaign may use it. Its eight test recordings stay sealed until such a repeat holds.
+- **The campaign** repeats study `1940d353ac4a`, in which real actions beat shuffled ones on the first task. The repeat has the same settings, new seeds 3, 4 and 5, and a limit of 260 GPU minutes.
+- **What counts:** rules 3 to 6 above, unchanged. If the lead does not hold on the new task, the answer is "not confirmed", and it is reported in the same way.
+- **What could change this:** both tasks must pass the same robot data checks as the first one. A task that fails them is replaced by another LIBERO bowl task, before any world model sees it.
+
 ### Known gaps
 
 | Gap | Why it matters | Fix in |
